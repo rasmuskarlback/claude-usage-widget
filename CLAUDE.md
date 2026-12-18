@@ -63,6 +63,7 @@ The people asking you are usually not developers. Work in plain language, keep e
 
 1. Work on a branch (`git switch -c short-description`), never directly on `main`.
 2. Try changes without installing: `pythonw src\claude_overlay.pyw` runs the card straight from the folder and keeps its cache files next to the scripts (they are git-ignored). Only one card can run at a time, so ask the user to right-click-close an installed copy first. Check the spend call with `python src\claude_spend.py`.
+   - **Restart the card automatically after every change.** Whenever you have edited anything under `src/` that the card uses (`claude_overlay.pyw`, `claude_spend.py`, `claude_pace.py`), run `powershell -NoProfile -ExecutionPolicy Bypass -File .\dev-restart.ps1` before you report back, without asking. It stops the card started from this folder and starts it again, so the user always sees the latest code. Do it once at the end of a batch of edits, not after each single edit. If it says another copy is running, ask the user to right-click-close that one, then run it again. It never stops the installed copy.
 3. Run the tests: `python -m unittest discover tests`. They use only the standard library and need no network or login. Add or update tests for any change in `src/claude_pace.py` or `src/claude_spend.py` (for example `parse_usage`).
 4. For visual changes, look at the result: launch the card, wait about 5 seconds, then capture its window from PowerShell (call `SetProcessDPIAware`, take `GetWindowRect` of the `pythonw` process's `MainWindowHandle`, copy that rectangle from the screen). Hovering is simulated by moving the mouse over the card.
 5. Commit with a clear message, push the branch, and open a pull request to `main` using the template. Only do this if the user asks you to.
@@ -84,6 +85,7 @@ The people asking you are usually not developers. Work in plain language, keep e
 - `src/claude_overlay.pyw`: the card (drawing, tooltip, polling, expand and collapse)
 - `src/claude_statusline.py`: the Claude Code status line (reads the cache, makes no network calls)
 - `install.ps1`, `uninstall.ps1`: installer and remover
+- `dev-restart.ps1`: restarts the development copy of the card (never the installed one)
 - `tests/test_widget.py`: unit tests
 
 ### Ideas people have asked for

@@ -16,7 +16,7 @@ After a change is merged, everyone gets it by running `git pull` and then `insta
 
 ## Trying a change before you install it
 
-`pythonw src\claude_overlay.pyw` runs the card straight from the folder. Close any installed copy first (right-click the card), since only one can run at a time. `python -m unittest discover tests` runs the tests. They need no network or login.
+`pythonw src\claude_overlay.pyw` runs the card straight from the folder. Close any installed copy first (right-click the card), since only one can run at a time. `.\dev-restart.ps1` stops that development copy and starts it again with your latest changes, and Claude runs it for you after each change. `python -m unittest discover tests` runs the tests. They need no network or login.
 
 ## Ground rules
 
