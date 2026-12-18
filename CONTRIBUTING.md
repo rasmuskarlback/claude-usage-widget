@@ -12,7 +12,7 @@ This repo is meant to be changed with Claude. You do not need to be a developer.
 3. Claude reads `CLAUDE.md`, makes the change on a branch, runs the tests, and shows you the result on screen.
 4. If you are happy, ask Claude to push the branch and open a pull request. Someone reviews it before it is merged into `main`.
 
-After a change is merged, everyone gets it by running `git pull` and then `install.ps1 -Force`.
+After a change is merged, everyone gets it by running `update.ps1` from their clone (or asking Claude to update the widget).
 
 ## Trying a change before you install it
 
