@@ -47,6 +47,14 @@ The installer copies the scripts to `~\.claude\usage-widget`, adds a `statusLine
 
 Options: `-SkipSettings`, `-SkipStartup`, `-NoLaunch`, `-Force`, `-InstallDir <path>`.
 
+To update to the latest version, run this from the same folder you installed from:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\update.ps1
+```
+
+It runs `git pull` on `main`, shows what changed, copies the new scripts in and restarts the card. Your status line, login shortcut, card position and colors stay as they are. Nothing updates by itself: the widget never contacts GitHub, only this script does, and only when you run it. Pass `-Reinstall` to copy the scripts and restart the card even when there is nothing new. If you installed from a ZIP, download the latest ZIP and run `install.ps1` from it instead.
+
 To remove everything: `powershell -ExecutionPolicy Bypass -File .\uninstall.ps1`
 
 ## Read this before you install or share it
@@ -94,7 +102,7 @@ Changes are welcome and are designed to be made with Claude. See [CONTRIBUTING.m
 - `src/claude_spend.py`: the endpoint call and cache
 - `src/claude_pace.py`: the month-end projection
 - `src/claude_statusline.py`: the Claude Code status line
-- `install.ps1`, `uninstall.ps1`
+- `install.ps1`, `update.ps1`, `uninstall.ps1`
 - `tests/`: unit tests (`python -m unittest discover tests`)
 - `CLAUDE.md`: instructions Claude follows when installing or changing this repo
 
