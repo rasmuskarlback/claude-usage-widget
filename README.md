@@ -22,6 +22,8 @@ Claude will explain what the tool does, ask for your OK, then install it and che
 
 Drag the card to move it, right-click to close it. It remembers its position and whether it is expanded.
 
+**Christmas theme:** from December 1 to 26 the card turns pine green with gold accents, a string of twinkling lights along the top and gentle snowfall behind the numbers. The pace colors stay the same. To force it on or off all year, set `"theme"` in `overlay_pos.json` (next to the installed scripts) to `"christmas"` or `"plain"`, then restart the card. `"auto"` is the default.
+
 ## Requirements
 
 - Windows 10 or 11
