@@ -181,6 +181,7 @@ class Overlay:
         r.attributes("-topmost", True)
         r.attributes("-alpha", 0.96)
         self.expanded = False
+        self.home_y = None  # compact y to return to after an expand pushed the card up
         self.bar_style = "bar"
         self.theme_setting = "auto"
         self.load_state()
@@ -264,6 +265,8 @@ class Overlay:
                 p = json.load(f)
             self.expanded = bool(p.get("expanded", False))
             self.theme_setting = str(p.get("theme", "auto"))
+            home_y = p.get("home_y")
+            self.home_y = int(home_y) if home_y is not None and self.expanded else None
             if p.get("bar") in BAR_STYLES:
                 self.bar_style = p["bar"]
         except (OSError, ValueError, AttributeError):
@@ -273,7 +276,7 @@ class Overlay:
         try:
             with open(CONF, "w") as f:
                 json.dump({"x": self.root.winfo_x(), "y": self.root.winfo_y(), "expanded": self.expanded,
-                           "theme": self.theme_setting, "bar": self.bar_style}, f)
+                           "theme": self.theme_setting, "bar": self.bar_style, "home_y": self.home_y}, f)
         except OSError:
             pass
 
@@ -282,10 +285,15 @@ class Overlay:
         h = self.H_FULL if self.expanded else self.H_COMPACT
         self.c.config(height=h)
         self.root.update_idletasks()
-        y = self.root.winfo_y()
-        screen_h = self.root.winfo_screenheight()
-        if y + h + 8 > screen_h:  # keep the card on screen when growing near the bottom
-            self.root.geometry(f"+{self.root.winfo_x()}+{max(0, screen_h - h - 48)}")
+        x, y = self.root.winfo_x(), self.root.winfo_y()
+        if self.expanded:
+            screen_h = self.root.winfo_screenheight()
+            if y + h + 8 > screen_h:  # keep the card on screen when growing near the bottom
+                self.home_y = y
+                self.root.geometry(f"+{x}+{max(0, screen_h - h - 48)}")
+        elif self.home_y is not None:  # go back to where the compact card was
+            self.root.geometry(f"+{x}+{self.home_y}")
+            self.home_y = None
         self.save_state()
         self.refresh_now()
 
@@ -353,16 +361,22 @@ class Overlay:
 
     def drag_start(self, e):
         self._dx, self._dy = e.x_root - self.root.winfo_x(), e.y_root - self.root.winfo_y()
+        self._press = (e.x_root, e.y_root)
+        self._dragged = False
 
     def drag_move(self, e):
         if self._on_menu:
             return
+        if abs(e.x_root - self._press[0]) + abs(e.y_root - self._press[1]) > 3:
+            self._dragged = True
         self.root.geometry(f"+{e.x_root - self._dx}+{e.y_root - self._dy}")
 
     def drag_end(self, e):
         if self._on_menu:
             self._on_menu = False
             return
+        if getattr(self, "_dragged", False):
+            self.home_y = None  # the user picked a new spot, so collapse in place
         self.save_state()
 
     # drawing helpers
