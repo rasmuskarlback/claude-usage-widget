@@ -1,7 +1,9 @@
 """Always-on-top Claude usage card.
 
 Top: monthly account spend (same figure as /usage). Below: tokens from this machine's
-Claude Code transcripts. Drag to move, right-click to close. Position is remembered.
+Claude Code transcripts. Drag to move. Right-click (or the button in the top-right corner) opens a
+menu for the bar style, the colors and closing the card. Middle-click (or Shift+double-click) switches
+between the plain bar and the car theme. Position, size, bar style and colors are remembered.
 """
 import ctypes
 import glob
@@ -37,6 +39,8 @@ TEXT, DIM, FAINT = "#f1f3f7", "#8a8f9a", "#5b606b"
 ACCENT, BAR_IDLE = "#8ab4ff", "#303a52"
 OK, WARN, BAD = "#4ade80", "#fbbf24", "#f87171"
 SANS, SEMI = "Segoe UI", "Segoe UI Semibold"
+BAR_STYLES = ("bar", "car")
+ROAD, LANE, TYRE, GLASS = "#22252b", "#4a4f5a", "#0b0c0e", "#9fc2ff"
 
 # Seasonal look. "auto" in overlay_pos.json turns Christmas on from Dec 1 to Dec 26.
 # The pace colors (OK, WARN, BAD) are never themed so the verdict reads the same.
@@ -178,6 +182,7 @@ class Overlay:
         r.attributes("-alpha", 0.96)
         self.expanded = False
         self.home_y = None  # compact y to return to after an expand pushed the card up
+        self.bar_style = "bar"
         self.theme_setting = "auto"
         self.load_state()
         self.theme = theme_for(self.theme_setting, datetime.now().date())
@@ -201,10 +206,17 @@ class Overlay:
         self.c.tag_bind("tip", "<Motion>", self.tip_move)
         self.c.tag_bind("tip", "<Leave>", self.tip_hide)
         self.c.bind("<Double-Button-1>", self.toggle)
-        self.c.bind("<ButtonPress-1>", lambda e: (self.tip_hide(), self.drag_start(e)))
+        self.c.bind("<Shift-Double-Button-1>", self.next_theme)
+        self.c.bind("<Button-2>", self.next_theme)
+        self.c.bind("<ButtonPress-1>", self.press)
         self.c.bind("<B1-Motion>", self.drag_move)
         self.c.bind("<ButtonRelease-1>", self.drag_end)
-        self.c.bind("<Button-3>", lambda e: r.destroy())
+        self.c.bind("<Button-3>", lambda e: self.show_menu(e.x_root, e.y_root))
+        self.c.tag_bind("menu_btn", "<Enter>", lambda e: self.c.itemconfig("menu_dots", fill=TEXT))
+        self.c.tag_bind("menu_btn", "<Leave>", lambda e: self.c.itemconfig("menu_dots", fill=DIM))
+        self.v_bar = tk.StringVar(r, self.bar_style)
+        self.v_theme = tk.StringVar(r, self.theme_setting)
+        self._on_menu = False
         r.update_idletasks()
         self.round_corners()
         self.refresh()
@@ -255,6 +267,8 @@ class Overlay:
             self.theme_setting = str(p.get("theme", "auto"))
             home_y = p.get("home_y")
             self.home_y = int(home_y) if home_y is not None and self.expanded else None
+            if p.get("bar") in BAR_STYLES:
+                self.bar_style = p["bar"]
         except (OSError, ValueError, AttributeError):
             pass
 
@@ -262,7 +276,7 @@ class Overlay:
         try:
             with open(CONF, "w") as f:
                 json.dump({"x": self.root.winfo_x(), "y": self.root.winfo_y(), "expanded": self.expanded,
-                           "theme": self.theme_setting, "home_y": self.home_y}, f)
+                           "theme": self.theme_setting, "bar": self.bar_style, "home_y": self.home_y}, f)
         except OSError:
             pass
 
@@ -282,6 +296,53 @@ class Overlay:
             self.home_y = None
         self.save_state()
         self.refresh_now()
+
+    def next_theme(self, e=None):
+        self.set_bar_style(BAR_STYLES[(BAR_STYLES.index(self.bar_style) + 1) % len(BAR_STYLES)])
+        return "break"
+
+    def set_bar_style(self, name):
+        self.bar_style = name
+        self.save_state()
+        self.refresh_now()
+
+    def set_colors(self, setting):
+        self.theme_setting = setting  # refresh() picks the matching look
+        self.save_state()
+        self.refresh_now()
+
+    def show_menu(self, x, y):
+        """The card's menu: bar style, colors, expand and close. Opened by right-click or the corner button."""
+        self.tip_hide()
+        self.v_bar.set(self.bar_style)
+        self.v_theme.set(self.theme_setting)
+        m = tk.Menu(self.root, tearoff=0)
+        m.add_command(label="Progress bar", state="disabled")
+        m.add_radiobutton(label="Plain bar", variable=self.v_bar, value="bar", command=lambda: self.set_bar_style("bar"))
+        m.add_radiobutton(label="Car", variable=self.v_bar, value="car", command=lambda: self.set_bar_style("car"))
+        m.add_separator()
+        m.add_command(label="Colors", state="disabled")
+        m.add_radiobutton(label="Automatic (Christmas in December)", variable=self.v_theme, value="auto",
+                          command=lambda: self.set_colors("auto"))
+        m.add_radiobutton(label="Plain", variable=self.v_theme, value="plain", command=lambda: self.set_colors("plain"))
+        m.add_radiobutton(label="Christmas", variable=self.v_theme, value="christmas",
+                          command=lambda: self.set_colors("christmas"))
+        m.add_separator()
+        m.add_command(label="Collapse" if self.expanded else "Expand", command=self.toggle)
+        m.add_command(label="Close", command=self.root.destroy)
+        try:
+            m.tk_popup(x, y)
+        finally:
+            m.grab_release()
+
+    def press(self, e):
+        self.tip_hide()
+        self._on_menu = "menu_btn" in self.c.gettags("current")
+        if self._on_menu:  # the corner button opens the menu under itself instead of starting a drag
+            x0, y0, x1, y1 = self.c.bbox("menu_btn")
+            self.show_menu(self.root.winfo_rootx() + x1 - 150, self.root.winfo_rooty() + y1 + 4)
+            return "break"
+        self.drag_start(e)
 
     def refresh_now(self):
         if getattr(self, "_job", None):
@@ -304,11 +365,16 @@ class Overlay:
         self._dragged = False
 
     def drag_move(self, e):
+        if self._on_menu:
+            return
         if abs(e.x_root - self._press[0]) + abs(e.y_root - self._press[1]) > 3:
             self._dragged = True
         self.root.geometry(f"+{e.x_root - self._dx}+{e.y_root - self._dy}")
 
     def drag_end(self, e):
+        if self._on_menu:
+            self._on_menu = False
+            return
         if getattr(self, "_dragged", False):
             self.home_y = None  # the user picked a new spot, so collapse in place
         self.save_state()
@@ -322,6 +388,53 @@ class Overlay:
         c.create_oval(x0, y0, x0 + 2 * r, y1, fill=fill, outline=fill)
         c.create_oval(x1 - 2 * r, y0, x1, y1, fill=fill, outline=fill)
         c.create_rectangle(x0 + r, y0, x1 - r, y1, fill=fill, outline=fill)
+
+    def car(self, x, y, body):
+        """A small side-view car facing right. x is the front bumper, y is where the tyres touch."""
+        c = self.c
+        L = 34
+        b = x - L
+        for dy in (-12, -7):  # speed lines
+            c.create_line(b - 9, y + dy, b - 3, y + dy, fill=mix(body, BG, 0.55), width=1)
+        c.create_polygon(b, y - 4, b, y - 9, b + 2, y - 11, b + 9, y - 11, b + 12, y - 17, b + 23, y - 17,
+                         b + 28, y - 11, b + L - 2, y - 10, b + L, y - 8, b + L, y - 4,
+                         fill=body, outline=body, joinstyle="round")
+        c.create_polygon(b + 12.5, y - 11.5, b + 14, y - 15.5, b + 17.5, y - 15.5, b + 17.5, y - 11.5,
+                         fill=GLASS, outline="")
+        c.create_polygon(b + 19, y - 11.5, b + 19, y - 15.5, b + 22.5, y - 15.5, b + 26, y - 11.5,
+                         fill=GLASS, outline="")
+        c.create_rectangle(b + L - 2, y - 9, b + L, y - 7, fill="#fff6c8", outline="")   # headlight
+        c.create_rectangle(b, y - 9, b + 1.5, y - 7, fill=BAD, outline="")              # tail light
+        for wx in (b + 8, b + L - 8):
+            c.create_oval(wx - 4, y - 8, wx + 4, y, fill=TYRE, outline=TYRE)
+            c.create_oval(wx - 1.6, y - 5.6, wx + 1.6, y - 2.4, fill=DIM, outline="")
+
+    def flag(self, x, y_top, y_ground):
+        """Chequered finish flag; the pole stands at x."""
+        c = self.c
+        c.create_line(x, y_top, x, y_ground, fill=DIM, width=2)
+        s = 3
+        for row in range(3):
+            for col in range(4):
+                f = TEXT if (row + col) % 2 == 0 else "#000000"
+                c.create_rectangle(x - 1 - (col + 1) * s, y_top + row * s, x - 1 - col * s, y_top + (row + 1) * s,
+                                   fill=f, outline=f)
+
+    def road(self, x0, x1, y0, y1, pct, proj_pct, col):
+        """Car theme for the progress bar: the car drives towards the finish flag (the limit)."""
+        c = self.c
+        end = x1 - 6                      # leave room for the flag
+        self.pill(x0, y0, end, y1, ROAD)
+        span = end - x0
+        mid = (y0 + y1) / 2
+        if proj_pct and proj_pct > pct:  # faded stretch: where the car is projected to be at month end
+            self.pill(x0, y0, x0 + max(10, span * proj_pct / 100), y1, mix(col, ROAD, 0.7))
+        driven = x0 + max(10, span * min(pct, 100) / 100)
+        self.pill(x0, y0, driven, y1, mix(col, ROAD, 0.4))
+        c.create_line(driven + 4, mid, end - 4, mid, fill=LANE, dash=(4, 4))
+        self.flag(x1, y0 - 14, y1)
+        front = min(max(driven, x0 + 34), end)
+        self.car(front, y0 + 5, col)
 
     def spend_tick(self):
         cache = claude_spend.read_cache() or {}
@@ -358,7 +471,10 @@ class Overlay:
             hint = ago(now - sp.get("ts", now)) if not stale else f"{sp.get('status')}, {ago(now - sp.get('ts', now))}"
         else:
             hint = sp.get("status", "loading")
-        c.create_text(W - PAD, 25, text=hint, anchor="e", fill=FAINT, font=self.f_cap)
+        c.create_text(W - PAD - 18, 25, text=hint, anchor="e", fill=FAINT, font=self.f_cap)
+        # menu button: a wider invisible box behind the dots makes it easy to hit
+        c.create_rectangle(W - PAD - 12, 15, W - PAD + 6, 35, fill=BG, outline="", tags="menu_btn")
+        c.create_text(W - PAD - 3, 23, text="\u22ef", anchor="center", fill=DIM, font=self.f_mid, tags=("menu_btn", "menu_dots"))
 
         # spend
         if "used" in sp:
@@ -373,12 +489,14 @@ class Overlay:
             c.create_text(W - PAD, 70, text=f"{pct:.1f}%", anchor="e", fill=col, font=self.f_mid)
             x0, x1, y0, y1 = PAD, W - PAD, 98, 108
             pc = claude_pace.pace(sp["used"], sp["limit"])
-            self.pill(x0, y0, x1, y1, TRACK)
-            if pc["proj"] and not stale:  # faded extension: where spend is projected to end the month
-                proj_pct = min(pc["proj"] / sp["limit"] * 100, 100)
-                if proj_pct > pct:
+            proj_pct = min(pc["proj"] / sp["limit"] * 100, 100) if pc["proj"] and not stale else None
+            if self.bar_style == "car":
+                self.road(x0, x1, y0 + 2, y1 + 2, pct, proj_pct, col)
+            else:
+                self.pill(x0, y0, x1, y1, TRACK)
+                if proj_pct and proj_pct > pct:  # faded extension: where spend is projected to end the month
                     self.pill(x0, y0, x0 + max(10, (x1 - x0) * proj_pct / 100), y1, mix(col, TRACK, 0.62))
-            self.pill(x0, y0, x0 + max(10, (x1 - x0) * min(pct, 100) / 100), y1, col)
+                self.pill(x0, y0, x0 + max(10, (x1 - x0) * min(pct, 100) / 100), y1, col)
             word = {"under": "Under pace", "at": "On pace", "over": "Over pace"}.get(pc["verdict"])
             if word:
                 if pc["hit"]:
@@ -392,7 +510,7 @@ class Overlay:
                 c.create_text(PAD, 126, text=f"${left:,.0f} left", anchor="w", fill=DIM, font=self.f_sm)
                 c.create_text(W - PAD, 126, text="too early in the month for a pace", anchor="e", fill=FAINT, font=self.f_sm)
             self.tip_text = self.make_tip(sp, pc)
-            c.addtag_overlapping("tip", PAD - 4, 92, W - PAD + 4, 138)
+            c.addtag_overlapping("tip", PAD - 4, 86, W - PAD + 4, 138)
         else:
             self.tip_text = ""
             c.create_text(PAD, 70, text="--", anchor="w", fill=FAINT, font=self.f_big)
