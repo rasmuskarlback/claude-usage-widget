@@ -35,6 +35,25 @@ def _money(block):
     return block["amount_minor"] / (10 ** block.get("exponent", 2))
 
 
+def parse_usage(data):
+    """Turn the endpoint's JSON into {used, limit, pct, warn, crit, currency}, or None if there is no limit."""
+    sp = data.get("spend") or {}
+    if sp.get("used") and sp.get("limit"):
+        used, limit = _money(sp["used"]), _money(sp["limit"])
+        pct = used / limit * 100 if limit else 0.0
+    else:
+        ex = data.get("extra_usage") or {}
+        used = (ex.get("used_credits") or 0) / 100
+        limit = (ex.get("monthly_limit") or 0) / 100
+        pct = ex.get("utilization") or 0.0
+    if limit <= 0:
+        return None
+    meter = data.get("meter") or {}
+    return {"used": used, "limit": limit, "pct": pct,
+            "warn": meter.get("warning", 75.0), "crit": meter.get("critical", 90.0),
+            "currency": (sp.get("used") or {}).get("currency", "USD")}
+
+
 def fetch():
     """One request. Returns the cache dict (updated on success, annotated on failure)."""
     old = read_cache() or {}
@@ -60,24 +79,13 @@ def fetch():
     try:
         with urllib.request.urlopen(req, timeout=15) as r:
             data = json.load(r)
-        sp = data.get("spend") or {}
-        if sp.get("used") and sp.get("limit"):
-            used, limit = _money(sp["used"]), _money(sp["limit"])
-            pct = used / limit * 100 if limit else 0.0
-        else:
-            ex = data.get("extra_usage") or {}
-            used = (ex.get("used_credits") or 0) / 100
-            limit = (ex.get("monthly_limit") or 0) / 100
-            pct = ex.get("utilization") or 0.0
-        if limit <= 0:  # no monthly spend limit on this account: nothing to track against
+        parsed = parse_usage(data)
+        if parsed is None:  # no monthly spend limit on this account: nothing to track against
             old.pop("used", None)
             old.update(attempt, status="no monthly spend limit")
             _write_cache(old)
             return old
-        meter = data.get("meter") or {}
-        c = {"ts": now, "attempt_ts": now, "status": "ok", "used": used, "limit": limit, "pct": pct,
-             "warn": meter.get("warning", 75.0), "crit": meter.get("critical", 90.0),
-             "currency": (sp.get("used") or {}).get("currency", "USD")}
+        c = {"ts": now, "attempt_ts": now, "status": "ok", **parsed}
         _write_cache(c)
         return c
     except urllib.error.HTTPError as e:

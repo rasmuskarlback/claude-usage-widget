@@ -6,6 +6,7 @@
 .PARAMETER SkipSettings   Do not touch Claude Code's settings.json (no status line).
 .PARAMETER SkipStartup    Do not create the "start at login" shortcut.
 .PARAMETER NoLaunch       Do not start the overlay now.
+.PARAMETER InstallPython   If Python 3 is missing, install it with winget first.
 .PARAMETER Force          Replace an existing statusLine setting.
 #>
 param(
@@ -13,6 +14,7 @@ param(
     [switch]$SkipSettings,
     [switch]$SkipStartup,
     [switch]$NoLaunch,
+    [switch]$InstallPython,
     [switch]$Force
 )
 $ErrorActionPreference = 'Stop'
@@ -21,12 +23,21 @@ $claudeDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-
 if (-not $InstallDir) { $InstallDir = Join-Path $claudeDir 'usage-widget' }
 $src = Join-Path $PSScriptRoot 'src'
 
-# 1. Python with tkinter
-$python = Get-Command python -ErrorAction SilentlyContinue
+# 1. Python with tkinter (the Microsoft Store "python" shortcut does not count, so actually run it)
+function Test-Python {
+    try { & python -c "import tkinter" 2>$null; return ($LASTEXITCODE -eq 0) } catch { return $false }
+}
+if (-not (Test-Python) -and $InstallPython) {
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { throw 'winget is not available, so Python cannot be installed automatically. Install Python 3 from python.org.' }
+    Write-Host 'Installing Python 3.12 with winget...'
+    winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements --silent
+    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+}
+if (-not (Test-Python)) {
+    throw 'Python 3 with tkinter was not found. Install it from python.org (tick "Add python.exe to PATH"), or re-run this script with -InstallPython to install it with winget.'
+}
 $pythonw = Get-Command pythonw -ErrorAction SilentlyContinue
-if (-not $python -or -not $pythonw) { throw 'Python 3 (python.exe and pythonw.exe) was not found on PATH. Install it from python.org and tick "Add python.exe to PATH".' }
-& python -c "import tkinter" 2>$null
-if ($LASTEXITCODE -ne 0) { throw 'Python was found but tkinter is missing. Reinstall Python and keep "tcl/tk and IDLE" ticked.' }
+if (-not $pythonw) { throw 'pythonw.exe was not found on PATH. Reinstall Python from python.org with "Add python.exe to PATH" ticked.' }
 
 # 2. Stop a running copy, then copy files
 Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" |

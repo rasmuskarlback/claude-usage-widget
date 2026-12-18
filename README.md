@@ -4,6 +4,14 @@ A small always-on-top card for Windows that shows how much of your monthly Claud
 
 It was built for Claude Enterprise seats with usage-based billing, where the useful number is "spend this month against my limit", the same figure `/usage` shows inside Claude Code.
 
+## Quick start with Claude
+
+If you use Claude Code, paste this and let it do the work:
+
+> Install the Claude usage widget from this repo: `<repo link>`. Follow the instructions in its CLAUDE.md.
+
+Claude will explain what the tool does, ask for your OK, then install it and check that it works. You need access to the repo (a GitHub account that has been invited if it is private).
+
 ## What you get
 
 **Overlay (compact):** spend so far, the limit, a progress bar with a faded extension showing where the month is projected to end, and a one-word verdict (`Under pace`, `On pace`, `Over pace`). Hover the bar for a two-line explanation.
@@ -70,6 +78,10 @@ Anyone who can read your credentials file already has full access to your Claude
 
 Run `python ~\.claude\usage-widget\claude_spend.py` to make one request and see what the widget would show.
 
+## Contributing
+
+Changes are welcome and are designed to be made with Claude. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Files
 
 - `src/claude_overlay.pyw`: the card
@@ -77,5 +89,7 @@ Run `python ~\.claude\usage-widget\claude_spend.py` to make one request and see 
 - `src/claude_pace.py`: the month-end projection
 - `src/claude_statusline.py`: the Claude Code status line
 - `install.ps1`, `uninstall.ps1`
+- `tests/`: unit tests (`python -m unittest discover tests`)
+- `CLAUDE.md`: instructions Claude follows when installing or changing this repo
 
 Not affiliated with or endorsed by Anthropic. macOS and Linux are untested (Claude Code stores its login in the system keychain on macOS, which this version does not read).
