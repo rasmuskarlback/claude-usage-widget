@@ -1,0 +1,418 @@
+"""Always-on-top Claude usage card.
+
+Top: monthly account spend (same figure as /usage). Below: tokens from this machine's
+Claude Code transcripts. Drag to move, right-click to close. Position is remembered.
+"""
+import ctypes
+import glob
+import json
+import os
+import socket
+import sys
+import threading
+import time
+import tkinter as tk
+import tkinter.font as tkfont
+from datetime import datetime, timedelta
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import claude_pace
+import claude_spend
+
+CLAUDE_DIR = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+DATA = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.join(CLAUDE_DIR, "projects")
+CONF = os.path.join(DATA, "overlay_pos.json")
+COSTS = os.path.join(DATA, "session_costs.json")
+REFRESH_MS = 30_000
+SPEND_EVERY = 300      # seconds between endpoint calls
+SPEND_BACKOFF = 900    # after a 429
+LOCK_PORT = 47653
+
+W, PAD = 304, 18
+BG, BORDER, TRACK = "#14161a", "#2a2d34", "#262930"
+TEXT, DIM, FAINT = "#f1f3f7", "#8a8f9a", "#5b606b"
+ACCENT, BAR_IDLE = "#8ab4ff", "#303a52"
+OK, WARN, BAD = "#4ade80", "#fbbf24", "#f87171"
+SANS, SEMI = "Segoe UI", "Segoe UI Semibold"
+
+
+def fmt(n):
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.1f}M"
+    if n >= 1000:
+        return f"{n / 1000:.0f}k"
+    return str(n)
+
+
+def mix(c1, c2, t):
+    """Blend two #rrggbb colors: t=0 gives c1, t=1 gives c2."""
+    a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(a, b))
+
+
+def col_for(verdict):
+    return {"under": OK, "at": WARN, "over": BAD}[verdict]
+
+
+def ago(seconds):
+    m = int(seconds // 60)
+    return "just now" if m < 1 else f"{m}m ago" if m < 90 else f"{m // 60}h ago"
+
+
+class Usage:
+    def __init__(self):
+        self.offsets = {}
+        self.seen = set()
+        self.rows = []  # (local_date, fresh_in_plus_cache_write, cache_read, output)
+        self.latest = None  # (timestamp, context_tokens)
+
+    def scan(self):
+        for path in glob.glob(os.path.join(ROOT, "*", "*.jsonl")):
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                continue
+            off = self.offsets.get(path, 0)
+            if size <= off:
+                continue
+            try:
+                with open(path, "rb") as f:
+                    f.seek(off)
+                    chunk = f.read()
+            except OSError:
+                continue
+            end = chunk.rfind(b"\n")
+            if end < 0:
+                continue
+            self.offsets[path] = off + end + 1
+            for raw in chunk[: end + 1].splitlines():
+                if b'"usage"' not in raw:
+                    continue
+                try:
+                    d = json.loads(raw)
+                except ValueError:
+                    continue
+                m = d.get("message")
+                if d.get("type") != "assistant" or not isinstance(m, dict) or "usage" not in m:
+                    continue
+                key = (m.get("id"), d.get("requestId")) if m.get("id") else d.get("uuid")
+                if key in self.seen:
+                    continue
+                self.seen.add(key)
+                u = m["usage"]
+                i = u.get("input_tokens", 0)
+                cw = u.get("cache_creation_input_tokens", 0)
+                cr = u.get("cache_read_input_tokens", 0)
+                o = u.get("output_tokens", 0)
+                try:
+                    t = datetime.fromisoformat(d.get("timestamp", "").replace("Z", "+00:00")).astimezone()
+                except ValueError:
+                    continue
+                self.rows.append((t.date(), i + cw, cr, o))
+                if not d.get("isSidechain") and (self.latest is None or t > self.latest[0]):
+                    self.latest = (t, i + cw + cr)
+
+    def total(self, since):
+        a = c = o = 0
+        for day, i, cr, out in self.rows:
+            if day >= since:
+                a += i
+                c += cr
+                o += out
+        return a, c, o
+
+    def per_day(self, today, n=7):
+        days = [today - timedelta(days=k) for k in range(n - 1, -1, -1)]
+        sums = {d: 0 for d in days}
+        for day, i, cr, out in self.rows:
+            if day in sums:
+                sums[day] += i + out
+        return [(d, sums[d]) for d in days]
+
+
+def cost_totals(today):
+    try:
+        with open(COSTS) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    d0, w0 = today.isoformat(), (today - timedelta(days=6)).isoformat()
+    day = sum(v for e in data.values() for k, v in e["days"].items() if k == d0)
+    week = sum(v for e in data.values() for k, v in e["days"].items() if k >= w0)
+    return day, week
+
+
+class Overlay:
+    H_FULL, H_COMPACT = 318, 140
+
+    def __init__(self):
+        self.usage = Usage()
+        self.fetching = False
+        self.root = r = tk.Tk()
+        r.overrideredirect(True)
+        r.attributes("-topmost", True)
+        r.attributes("-alpha", 0.96)
+        r.configure(bg=BG)
+        self.expanded = False
+        self.load_state()
+        self.c = tk.Canvas(r, width=W, height=self.H_FULL if self.expanded else self.H_COMPACT, bg=BG, highlightthickness=1,
+                           highlightbackground=BORDER, bd=0)
+        self.c.pack()
+        self.f_big = tkfont.Font(family=SEMI, size=28)
+        self.f_mid = tkfont.Font(family=SEMI, size=14)
+        self.f_val = tkfont.Font(family=SEMI, size=13)
+        self.f_sm = tkfont.Font(family=SANS, size=9)
+        self.f_cap = tkfont.Font(family=SEMI, size=8)
+        self.f_semi_sm = tkfont.Font(family=SEMI, size=9)
+        self.load_pos()
+        self.tip_text = ""
+        self.tip = None
+        self.c.tag_bind("tip", "<Enter>", self.tip_show)
+        self.c.tag_bind("tip", "<Motion>", self.tip_move)
+        self.c.tag_bind("tip", "<Leave>", self.tip_hide)
+        self.c.bind("<Double-Button-1>", self.toggle)
+        self.c.bind("<ButtonPress-1>", lambda e: (self.tip_hide(), self.drag_start(e)))
+        self.c.bind("<B1-Motion>", self.drag_move)
+        self.c.bind("<ButtonRelease-1>", self.drag_end)
+        self.c.bind("<Button-3>", lambda e: r.destroy())
+        r.update_idletasks()
+        self.round_corners()
+        self.refresh()
+
+    # window chrome
+    def round_corners(self):
+        try:
+            hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+            pref = ctypes.c_int(2)  # DWMWCP_ROUND (Windows 11)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), 4)
+        except Exception:
+            pass
+
+    def tip_show(self, e):
+        self.tip_hide()
+        if not self.tip_text:
+            return
+        t = self.tip = tk.Toplevel(self.root)
+        t.overrideredirect(True)
+        t.attributes("-topmost", True)
+        t.configure(bg=BORDER)
+        tk.Label(t, text=self.tip_text, justify="left", anchor="w", wraplength=260, bg="#1d2026", fg=TEXT,
+                 font=self.f_sm, padx=10, pady=8).pack(padx=1, pady=1)
+        self.tip_move(e)
+
+    def tip_move(self, e):
+        t = self.tip
+        if not t:
+            return
+        t.update_idletasks()
+        w, h = t.winfo_reqwidth(), t.winfo_reqheight()
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        x = min(e.x_root + 14, sw - w - 8)
+        y = e.y_root - h - 14 if e.y_root + h + 30 > sh else e.y_root + 20
+        t.geometry(f"+{max(0, x)}+{max(0, y)}")
+
+    def tip_hide(self, e=None):
+        if self.tip:
+            self.tip.destroy()
+            self.tip = None
+
+    def load_state(self):
+        try:
+            with open(CONF) as f:
+                self.expanded = bool(json.load(f).get("expanded", False))
+        except (OSError, ValueError):
+            pass
+
+    def save_state(self):
+        try:
+            with open(CONF, "w") as f:
+                json.dump({"x": self.root.winfo_x(), "y": self.root.winfo_y(), "expanded": self.expanded}, f)
+        except OSError:
+            pass
+
+    def toggle(self, e=None):
+        self.expanded = not self.expanded
+        h = self.H_FULL if self.expanded else self.H_COMPACT
+        self.c.config(height=h)
+        self.root.update_idletasks()
+        y = self.root.winfo_y()
+        screen_h = self.root.winfo_screenheight()
+        if y + h + 8 > screen_h:  # keep the card on screen when growing near the bottom
+            self.root.geometry(f"+{self.root.winfo_x()}+{max(0, screen_h - h - 48)}")
+        self.save_state()
+        self.refresh_now()
+
+    def refresh_now(self):
+        if getattr(self, "_job", None):
+            self.root.after_cancel(self._job)
+        self.refresh()
+
+    def load_pos(self):
+        x, y = 40, 40
+        try:
+            with open(CONF) as f:
+                p = json.load(f)
+            x, y = int(p["x"]), int(p["y"])
+        except (OSError, ValueError, KeyError):
+            pass
+        self.root.geometry(f"+{x}+{y}")
+
+    def drag_start(self, e):
+        self._dx, self._dy = e.x_root - self.root.winfo_x(), e.y_root - self.root.winfo_y()
+
+    def drag_move(self, e):
+        self.root.geometry(f"+{e.x_root - self._dx}+{e.y_root - self._dy}")
+
+    def drag_end(self, e):
+        self.save_state()
+
+    # drawing helpers
+    def pill(self, x0, y0, x1, y1, fill):
+        r = (y1 - y0) / 2
+        if x1 - x0 < 2 * r:
+            x1 = x0 + 2 * r
+        c = self.c
+        c.create_oval(x0, y0, x0 + 2 * r, y1, fill=fill, outline=fill)
+        c.create_oval(x1 - 2 * r, y0, x1, y1, fill=fill, outline=fill)
+        c.create_rectangle(x0 + r, y0, x1 - r, y1, fill=fill, outline=fill)
+
+    def spend_tick(self):
+        cache = claude_spend.read_cache() or {}
+        wait = SPEND_BACKOFF if cache.get("status") == "rate limited" else SPEND_EVERY
+        if not self.fetching and time.time() - cache.get("attempt_ts", 0) >= wait:
+            self.fetching = True
+
+            def work():
+                try:
+                    claude_spend.fetch()
+                finally:
+                    self.fetching = False
+            threading.Thread(target=work, daemon=True).start()
+        return cache
+
+    def make_tip(self, sp, pc):
+        month = f"{pc['frac'] * 100:.0f}% through the month"
+        if not pc["proj"]:
+            return f"{month}, too early to project."
+        word = {"under": "Under pace", "at": "On pace", "over": "Over pace"}[pc["verdict"]]
+        tail = f"limit hit ~{pc['hit']:%b} {pc['hit'].day}" if pc["hit"] else f"projected ${pc['proj']:,.0f} at month end"
+        return f"{word}: {sp['pct']:.0f}% of the limit used, {month}.\n{tail[0].upper() + tail[1:]}."
+
+    def draw(self, sp):
+        c = self.c
+        c.delete("all")
+        now = time.time()
+        # header
+        stale = ("used" in sp) and (sp.get("status") != "ok" or now - sp.get("ts", 0) > 1200)
+        dot = FAINT if "used" not in sp else (WARN if stale else OK)
+        c.create_oval(PAD, 21, PAD + 8, 29, fill=dot, outline=dot)
+        c.create_text(PAD + 16, 25, text="CLAUDE USAGE", anchor="w", fill=ACCENT, font=self.f_cap)
+        if "used" in sp:
+            hint = ago(now - sp.get("ts", now)) if not stale else f"{sp.get('status')}, {ago(now - sp.get('ts', now))}"
+        else:
+            hint = sp.get("status", "loading")
+        c.create_text(W - PAD, 25, text=hint, anchor="e", fill=FAINT, font=self.f_cap)
+
+        # spend
+        if "used" in sp:
+            pct = sp["pct"]
+            col = BAD if pct >= sp.get("crit", 90) else WARN if pct >= sp.get("warn", 75) else OK
+            if stale:
+                col = DIM
+            big = f"${sp['used']:,.0f}"
+            c.create_text(PAD, 66, text=big, anchor="w", fill=TEXT, font=self.f_big)
+            bw = self.f_big.measure(big)
+            c.create_text(PAD + bw + 6, 74, text=f"/ ${sp['limit']:,.0f}", anchor="w", fill=DIM, font=self.f_sm)
+            c.create_text(W - PAD, 70, text=f"{pct:.1f}%", anchor="e", fill=col, font=self.f_mid)
+            x0, x1, y0, y1 = PAD, W - PAD, 98, 108
+            pc = claude_pace.pace(sp["used"], sp["limit"])
+            self.pill(x0, y0, x1, y1, TRACK)
+            if pc["proj"] and not stale:  # faded extension: where spend is projected to end the month
+                proj_pct = min(pc["proj"] / sp["limit"] * 100, 100)
+                if proj_pct > pct:
+                    self.pill(x0, y0, x0 + max(10, (x1 - x0) * proj_pct / 100), y1, mix(col, TRACK, 0.62))
+            self.pill(x0, y0, x0 + max(10, (x1 - x0) * min(pct, 100) / 100), y1, col)
+            word = {"under": "Under pace", "at": "On pace", "over": "Over pace"}.get(pc["verdict"])
+            if word:
+                if pc["hit"]:
+                    detail = f"limit hit ~{pc['hit']:%b} {pc['hit'].day}"
+                else:
+                    detail = f"on track for ${pc['proj']:,.0f} of ${sp['limit']:,.0f}"
+                c.create_text(PAD, 126, text=word, anchor="w", fill=DIM if stale else col_for(pc["verdict"]), font=self.f_semi_sm)
+                c.create_text(W - PAD, 126, text=detail, anchor="e", fill=DIM, font=self.f_sm)
+            else:
+                left = max(sp["limit"] - sp["used"], 0)
+                c.create_text(PAD, 126, text=f"${left:,.0f} left", anchor="w", fill=DIM, font=self.f_sm)
+                c.create_text(W - PAD, 126, text="too early in the month for a pace", anchor="e", fill=FAINT, font=self.f_sm)
+            self.tip_text = self.make_tip(sp, pc)
+            c.addtag_overlapping("tip", PAD - 4, 92, W - PAD + 4, 138)
+        else:
+            self.tip_text = ""
+            c.create_text(PAD, 70, text="--", anchor="w", fill=FAINT, font=self.f_big)
+
+        today = datetime.now().astimezone().date()
+        u = self.usage
+        if not self.expanded:
+            return
+
+        c.create_line(PAD, 144, W - PAD, 144, fill=BORDER)
+
+        # this machine
+        c.create_text(PAD, 160, text="THIS MACHINE", anchor="w", fill=FAINT, font=self.f_cap)
+        ti, tc, to = u.total(today)
+        wi, wc, wo = u.total(today - timedelta(days=6))
+        ctx_val, ctx_sub = "--", "no data"
+        if u.latest:
+            ctx_val = fmt(u.latest[1])
+            ctx_sub = ago((datetime.now().astimezone() - u.latest[0]).total_seconds())
+        cols = [("CONTEXT", ctx_val, ctx_sub), ("TODAY", fmt(ti + to), f"cache {fmt(tc)}"),
+                ("7 DAYS", fmt(wi + wo), f"cache {fmt(wc)}")]
+        cw = (W - 2 * PAD) / 3
+        for n, (lab, val, sub) in enumerate(cols):
+            x = PAD + n * cw
+            c.create_text(x, 182, text=lab, anchor="w", fill=DIM, font=self.f_cap)
+            c.create_text(x, 202, text=val, anchor="w", fill=TEXT, font=self.f_val)
+            c.create_text(x, 220, text=sub, anchor="w", fill=FAINT, font=self.f_cap)
+
+        # 7 day bars
+        days = u.per_day(today)
+        top = max([v for _, v in days] + [1])
+        base, h = 288, 40
+        bw_ = (W - 2 * PAD) / 7
+        for n, (d, v) in enumerate(days):
+            x = PAD + n * bw_
+            bh = max(2, h * v / top) if v else 2
+            colr = ACCENT if d == today else BAR_IDLE
+            c.create_rectangle(x + 5, base - bh, x + bw_ - 5, base, fill=colr, outline=colr)
+            c.create_text(x + bw_ / 2, base + 10, text=d.strftime("%a")[0],
+                          fill=FAINT if d != today else DIM, font=self.f_cap)
+
+        ct = cost_totals(today)
+        if ct:
+            c.create_text(W - PAD, 160, text=f"est. ${ct[0]:.2f} today", anchor="e", fill=FAINT, font=self.f_cap)
+
+    def refresh(self):
+        try:
+            sp = self.spend_tick()
+            self.usage.scan()
+            self.draw(sp)
+        except Exception as ex:  # keep the widget alive
+            self.c.delete("all")
+            self.c.create_text(PAD, 30, text=f"error: {ex}", anchor="w", fill=BAD, font=self.f_sm, width=W - 2 * PAD)
+        self._job = self.root.after(REFRESH_MS, self.refresh)
+
+
+def single_instance():
+    sock = socket.socket()
+    try:
+        sock.bind(("127.0.0.1", LOCK_PORT))
+    except OSError:
+        sys.exit(0)
+    return sock
+
+
+if __name__ == "__main__":
+    _lock = single_instance()
+    Overlay().root.mainloop()

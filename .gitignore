@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+# runtime files that must never be committed
+spend_cache.json
+session_costs.json
+overlay_pos.json
+*.tmp
+*.bak-*
+.credentials.json
