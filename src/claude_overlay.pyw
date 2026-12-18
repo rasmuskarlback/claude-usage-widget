@@ -1,8 +1,9 @@
 """Always-on-top Claude usage card.
 
 Top: monthly account spend (same figure as /usage). Below: tokens from this machine's
-Claude Code transcripts. Drag to move, right-click to close. Middle-click (or Shift+double-click)
-switches between the plain bar and the car theme. Position, size and bar style are remembered.
+Claude Code transcripts. Drag to move. Right-click (or the button in the top-right corner) opens a
+menu for the bar style, the colors and closing the card. Middle-click (or Shift+double-click) switches
+between the plain bar and the car theme. Position, size, bar style and colors are remembered.
 """
 import ctypes
 import glob
@@ -206,10 +207,15 @@ class Overlay:
         self.c.bind("<Double-Button-1>", self.toggle)
         self.c.bind("<Shift-Double-Button-1>", self.next_theme)
         self.c.bind("<Button-2>", self.next_theme)
-        self.c.bind("<ButtonPress-1>", lambda e: (self.tip_hide(), self.drag_start(e)))
+        self.c.bind("<ButtonPress-1>", self.press)
         self.c.bind("<B1-Motion>", self.drag_move)
         self.c.bind("<ButtonRelease-1>", self.drag_end)
-        self.c.bind("<Button-3>", lambda e: r.destroy())
+        self.c.bind("<Button-3>", lambda e: self.show_menu(e.x_root, e.y_root))
+        self.c.tag_bind("menu_btn", "<Enter>", lambda e: self.c.itemconfig("menu_dots", fill=TEXT))
+        self.c.tag_bind("menu_btn", "<Leave>", lambda e: self.c.itemconfig("menu_dots", fill=DIM))
+        self.v_bar = tk.StringVar(r, self.bar_style)
+        self.v_theme = tk.StringVar(r, self.theme_setting)
+        self._on_menu = False
         r.update_idletasks()
         self.round_corners()
         self.refresh()
@@ -284,10 +290,51 @@ class Overlay:
         self.refresh_now()
 
     def next_theme(self, e=None):
-        self.bar_style = BAR_STYLES[(BAR_STYLES.index(self.bar_style) + 1) % len(BAR_STYLES)]
+        self.set_bar_style(BAR_STYLES[(BAR_STYLES.index(self.bar_style) + 1) % len(BAR_STYLES)])
+        return "break"
+
+    def set_bar_style(self, name):
+        self.bar_style = name
         self.save_state()
         self.refresh_now()
-        return "break"
+
+    def set_colors(self, setting):
+        self.theme_setting = setting  # refresh() picks the matching look
+        self.save_state()
+        self.refresh_now()
+
+    def show_menu(self, x, y):
+        """The card's menu: bar style, colors, expand and close. Opened by right-click or the corner button."""
+        self.tip_hide()
+        self.v_bar.set(self.bar_style)
+        self.v_theme.set(self.theme_setting)
+        m = tk.Menu(self.root, tearoff=0)
+        m.add_command(label="Progress bar", state="disabled")
+        m.add_radiobutton(label="Plain bar", variable=self.v_bar, value="bar", command=lambda: self.set_bar_style("bar"))
+        m.add_radiobutton(label="Car", variable=self.v_bar, value="car", command=lambda: self.set_bar_style("car"))
+        m.add_separator()
+        m.add_command(label="Colors", state="disabled")
+        m.add_radiobutton(label="Automatic (Christmas in December)", variable=self.v_theme, value="auto",
+                          command=lambda: self.set_colors("auto"))
+        m.add_radiobutton(label="Plain", variable=self.v_theme, value="plain", command=lambda: self.set_colors("plain"))
+        m.add_radiobutton(label="Christmas", variable=self.v_theme, value="christmas",
+                          command=lambda: self.set_colors("christmas"))
+        m.add_separator()
+        m.add_command(label="Collapse" if self.expanded else "Expand", command=self.toggle)
+        m.add_command(label="Close", command=self.root.destroy)
+        try:
+            m.tk_popup(x, y)
+        finally:
+            m.grab_release()
+
+    def press(self, e):
+        self.tip_hide()
+        self._on_menu = "menu_btn" in self.c.gettags("current")
+        if self._on_menu:  # the corner button opens the menu under itself instead of starting a drag
+            x0, y0, x1, y1 = self.c.bbox("menu_btn")
+            self.show_menu(self.root.winfo_rootx() + x1 - 150, self.root.winfo_rooty() + y1 + 4)
+            return "break"
+        self.drag_start(e)
 
     def refresh_now(self):
         if getattr(self, "_job", None):
@@ -308,9 +355,14 @@ class Overlay:
         self._dx, self._dy = e.x_root - self.root.winfo_x(), e.y_root - self.root.winfo_y()
 
     def drag_move(self, e):
+        if self._on_menu:
+            return
         self.root.geometry(f"+{e.x_root - self._dx}+{e.y_root - self._dy}")
 
     def drag_end(self, e):
+        if self._on_menu:
+            self._on_menu = False
+            return
         self.save_state()
 
     # drawing helpers
@@ -405,7 +457,10 @@ class Overlay:
             hint = ago(now - sp.get("ts", now)) if not stale else f"{sp.get('status')}, {ago(now - sp.get('ts', now))}"
         else:
             hint = sp.get("status", "loading")
-        c.create_text(W - PAD, 25, text=hint, anchor="e", fill=FAINT, font=self.f_cap)
+        c.create_text(W - PAD - 18, 25, text=hint, anchor="e", fill=FAINT, font=self.f_cap)
+        # menu button: a wider invisible box behind the dots makes it easy to hit
+        c.create_rectangle(W - PAD - 12, 15, W - PAD + 6, 35, fill=BG, outline="", tags="menu_btn")
+        c.create_text(W - PAD - 3, 23, text="\u22ef", anchor="center", fill=DIM, font=self.f_mid, tags=("menu_btn", "menu_dots"))
 
         # spend
         if "used" in sp:
