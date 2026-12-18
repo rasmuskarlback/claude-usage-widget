@@ -6,7 +6,9 @@ Claude Code transcripts. Drag to move, right-click to close. Position is remembe
 import ctypes
 import glob
 import json
+import math
 import os
+import random
 import socket
 import sys
 import threading
@@ -35,6 +37,26 @@ TEXT, DIM, FAINT = "#f1f3f7", "#8a8f9a", "#5b606b"
 ACCENT, BAR_IDLE = "#8ab4ff", "#303a52"
 OK, WARN, BAD = "#4ade80", "#fbbf24", "#f87171"
 SANS, SEMI = "Segoe UI", "Segoe UI Semibold"
+
+# Seasonal look. "auto" in overlay_pos.json turns Christmas on from Dec 1 to Dec 26.
+# The pace colors (OK, WARN, BAD) are never themed so the verdict reads the same.
+THEMES = {
+    "plain": dict(BG=BG, BORDER=BORDER, TRACK=TRACK, ACCENT=ACCENT, BAR_IDLE=BAR_IDLE),
+    "christmas": dict(BG="#10191a", BORDER="#2c3d36", TRACK="#233029", ACCENT="#e8c46a", BAR_IDLE="#2e4a3c"),
+}
+BULBS = ["#ff5a5a", "#e8c46a", "#4ade80", "#7cb8ff"]
+ANIM_MS = 90
+FLAKES = 22
+
+
+def theme_for(setting, today):
+    if setting in THEMES:
+        return setting
+    return "christmas" if today.month == 12 and today.day <= 26 else "plain"
+
+
+def apply_theme(name):
+    globals().update(THEMES[name])
 
 
 def fmt(n):
@@ -154,9 +176,14 @@ class Overlay:
         r.overrideredirect(True)
         r.attributes("-topmost", True)
         r.attributes("-alpha", 0.96)
-        r.configure(bg=BG)
         self.expanded = False
+        self.theme_setting = "auto"
         self.load_state()
+        self.theme = theme_for(self.theme_setting, datetime.now().date())
+        apply_theme(self.theme)
+        r.configure(bg=BG)
+        self.flakes = []
+        self.frame = 0
         self.c = tk.Canvas(r, width=W, height=self.H_FULL if self.expanded else self.H_COMPACT, bg=BG, highlightthickness=1,
                            highlightbackground=BORDER, bd=0)
         self.c.pack()
@@ -180,6 +207,7 @@ class Overlay:
         r.update_idletasks()
         self.round_corners()
         self.refresh()
+        self.animate()
 
     # window chrome
     def round_corners(self):
@@ -221,14 +249,17 @@ class Overlay:
     def load_state(self):
         try:
             with open(CONF) as f:
-                self.expanded = bool(json.load(f).get("expanded", False))
-        except (OSError, ValueError):
+                p = json.load(f)
+            self.expanded = bool(p.get("expanded", False))
+            self.theme_setting = str(p.get("theme", "auto"))
+        except (OSError, ValueError, AttributeError):
             pass
 
     def save_state(self):
         try:
             with open(CONF, "w") as f:
-                json.dump({"x": self.root.winfo_x(), "y": self.root.winfo_y(), "expanded": self.expanded}, f)
+                json.dump({"x": self.root.winfo_x(), "y": self.root.winfo_y(), "expanded": self.expanded,
+                           "theme": self.theme_setting}, f)
         except OSError:
             pass
 
@@ -393,11 +424,67 @@ class Overlay:
         if ct:
             c.create_text(W - PAD, 160, text=f"est. ${ct[0]:.2f} today", anchor="e", fill=FAINT, font=self.f_cap)
 
+    # seasonal decoration (drawn behind and around the content, never in place of it)
+    def set_theme(self, name):
+        self.theme = name
+        apply_theme(name)
+        self.root.configure(bg=BG)
+        self.c.config(bg=BG, highlightbackground=BORDER)
+        self.flakes = []
+
+    def decorate(self):
+        if self.theme != "christmas":
+            return
+        c = self.c
+        h = int(c["height"])
+        # a string of lights hanging along the top edge
+        n = 13
+        pts, step = [], (W - 24) / (n - 1)
+        for k in range(n):
+            pts += [12 + k * step, 4 if k % 2 == 0 else 7]  # the wire sags between hooks
+        c.create_line(*pts, fill=mix(BORDER, TEXT, 0.15), smooth=True, tags="deco")
+        for k in range(n):
+            x, y = pts[2 * k], pts[2 * k + 1]
+            col = BULBS[k % len(BULBS)]
+            c.create_oval(x - 2.5, y + 1, x + 2.5, y + 7, fill=col, outline="", tags=("deco", "bulb"))
+        # snow falls behind everything else
+        if not self.flakes:
+            self.flakes = [[random.uniform(0, W), random.uniform(0, h), random.choice((1, 1, 1.5, 2)),
+                            random.uniform(0, 6.28), None] for _ in range(FLAKES)]
+        for f in self.flakes:  # [x, y, radius, sway phase, canvas item]
+            x, y, r = f[0], f[1], f[2]
+            col = mix(BG, TEXT, 0.18 + 0.14 * r)
+            f[4] = c.create_oval(x - r, y - r, x + r, y + r, fill=col, outline="", tags="snow")
+        c.tag_lower("snow")
+
+    def animate(self):
+        if self.theme == "christmas" and self.flakes:
+            c, h = self.c, int(self.c["height"])
+            self.frame += 1
+            for f in self.flakes:
+                x, y, r, ph = f[:4]
+                ph += 0.05
+                y += 0.25 + 0.2 * r
+                x = (x + 0.25 * math.sin(ph)) % W
+                if y > h + 3:
+                    y, x = -3, random.uniform(0, W)
+                f[:4] = [x, y, r, ph]
+                c.coords(f[4], x - r, y - r, x + r, y + r)
+            if self.frame % 8 == 0:  # twinkle: dim a couple of bulbs, light the rest
+                for k, item in enumerate(c.find_withtag("bulb")):
+                    col = BULBS[k % len(BULBS)]
+                    c.itemconfig(item, fill=mix(col, BG, 0.65) if random.random() < 0.25 else col)
+        self.root.after(ANIM_MS if self.theme == "christmas" else 2000, self.animate)
+
     def refresh(self):
         try:
+            want = theme_for(self.theme_setting, datetime.now().date())
+            if want != self.theme:
+                self.set_theme(want)
             sp = self.spend_tick()
             self.usage.scan()
             self.draw(sp)
+            self.decorate()
         except Exception as ex:  # keep the widget alive
             self.c.delete("all")
             self.c.create_text(PAD, 30, text=f"error: {ex}", anchor="w", fill=BAD, font=self.f_sm, width=W - 2 * PAD)
