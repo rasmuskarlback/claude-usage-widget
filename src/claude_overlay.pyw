@@ -229,6 +229,36 @@ class PopupMenu:
         except Exception:
             pass
         t.focus_force()
+        # The card rarely owns the keyboard focus, so <FocusOut> alone misses most clicks elsewhere.
+        # Watch the mouse buttons instead and close when one goes down outside the menu.
+        self._buttons = self._buttons_down()
+        self._watch()
+
+    @staticmethod
+    def _buttons_down():
+        try:
+            state = ctypes.windll.user32.GetAsyncKeyState
+            return {vk for vk in (1, 2, 4) if state(vk) & 0x8000}  # left, right, middle
+        except Exception:
+            return set()
+
+    def _watch(self):
+        try:
+            if not self.top.winfo_exists():
+                return
+            down = self._buttons_down()
+            pressed = down - self._buttons
+            self._buttons = down
+            if pressed:
+                px, py = self.top.winfo_pointerxy()
+                x0, y0 = self.top.winfo_rootx(), self.top.winfo_rooty()
+                if not (x0 <= px < x0 + self.top.winfo_width() and y0 <= py < y0 + self.top.winfo_height()):
+                    self.owner.menu_closed_at = time.monotonic()
+                    self.close()
+                    return
+            self.top.after(30, self._watch)
+        except tk.TclError:
+            pass
 
     def _check_focus(self):
         try:
@@ -295,6 +325,7 @@ class Overlay:
         self.c.tag_bind("menu_btn", "<Enter>", lambda e: self.c.itemconfig("menu_dots", fill=TEXT))
         self.c.tag_bind("menu_btn", "<Leave>", lambda e: self.c.itemconfig("menu_dots", fill=DIM))
         self.popup = None
+        self.menu_closed_at = 0.0
         self._on_menu = False
         r.update_idletasks()
         self.round_corners()
@@ -415,6 +446,10 @@ class Overlay:
         self.tip_hide()
         self._on_menu = "menu_btn" in self.c.gettags("current")
         if self._on_menu:  # the corner button opens the menu under itself instead of starting a drag
+            if self.popup or time.monotonic() - self.menu_closed_at < 0.3:  # menu was open: this click closes it
+                if self.popup:
+                    self.popup.close()
+                return "break"
             x0, y0, x1, y1 = self.c.bbox("menu_btn")
             self.show_menu(self.root.winfo_rootx() + x1, self.root.winfo_rooty() + y1 + 4, right=True)
             return "break"
