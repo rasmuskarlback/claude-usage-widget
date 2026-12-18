@@ -1,7 +1,8 @@
 """Always-on-top Claude usage card.
 
 Top: monthly account spend (same figure as /usage). Below: tokens from this machine's
-Claude Code transcripts. Drag to move, right-click to close. Position is remembered.
+Claude Code transcripts. Drag to move, right-click to close. Middle-click (or Shift+double-click)
+switches between the plain bar and the car theme. Position, size and theme are remembered.
 """
 import ctypes
 import glob
@@ -35,6 +36,8 @@ TEXT, DIM, FAINT = "#f1f3f7", "#8a8f9a", "#5b606b"
 ACCENT, BAR_IDLE = "#8ab4ff", "#303a52"
 OK, WARN, BAD = "#4ade80", "#fbbf24", "#f87171"
 SANS, SEMI = "Segoe UI", "Segoe UI Semibold"
+THEMES = ("bar", "car")
+ROAD, LANE, TYRE, GLASS = "#22252b", "#4a4f5a", "#0b0c0e", "#9fc2ff"
 
 
 def fmt(n):
@@ -156,6 +159,7 @@ class Overlay:
         r.attributes("-alpha", 0.96)
         r.configure(bg=BG)
         self.expanded = False
+        self.theme = "bar"
         self.load_state()
         self.c = tk.Canvas(r, width=W, height=self.H_FULL if self.expanded else self.H_COMPACT, bg=BG, highlightthickness=1,
                            highlightbackground=BORDER, bd=0)
@@ -173,6 +177,8 @@ class Overlay:
         self.c.tag_bind("tip", "<Motion>", self.tip_move)
         self.c.tag_bind("tip", "<Leave>", self.tip_hide)
         self.c.bind("<Double-Button-1>", self.toggle)
+        self.c.bind("<Shift-Double-Button-1>", self.next_theme)
+        self.c.bind("<Button-2>", self.next_theme)
         self.c.bind("<ButtonPress-1>", lambda e: (self.tip_hide(), self.drag_start(e)))
         self.c.bind("<B1-Motion>", self.drag_move)
         self.c.bind("<ButtonRelease-1>", self.drag_end)
@@ -221,14 +227,18 @@ class Overlay:
     def load_state(self):
         try:
             with open(CONF) as f:
-                self.expanded = bool(json.load(f).get("expanded", False))
+                p = json.load(f)
+            self.expanded = bool(p.get("expanded", False))
+            if p.get("theme") in THEMES:
+                self.theme = p["theme"]
         except (OSError, ValueError):
             pass
 
     def save_state(self):
         try:
             with open(CONF, "w") as f:
-                json.dump({"x": self.root.winfo_x(), "y": self.root.winfo_y(), "expanded": self.expanded}, f)
+                json.dump({"x": self.root.winfo_x(), "y": self.root.winfo_y(), "expanded": self.expanded,
+                           "theme": self.theme}, f)
         except OSError:
             pass
 
@@ -243,6 +253,12 @@ class Overlay:
             self.root.geometry(f"+{self.root.winfo_x()}+{max(0, screen_h - h - 48)}")
         self.save_state()
         self.refresh_now()
+
+    def next_theme(self, e=None):
+        self.theme = THEMES[(THEMES.index(self.theme) + 1) % len(THEMES)]
+        self.save_state()
+        self.refresh_now()
+        return "break"
 
     def refresh_now(self):
         if getattr(self, "_job", None):
@@ -277,6 +293,53 @@ class Overlay:
         c.create_oval(x0, y0, x0 + 2 * r, y1, fill=fill, outline=fill)
         c.create_oval(x1 - 2 * r, y0, x1, y1, fill=fill, outline=fill)
         c.create_rectangle(x0 + r, y0, x1 - r, y1, fill=fill, outline=fill)
+
+    def car(self, x, y, body):
+        """A small side-view car facing right. x is the front bumper, y is where the tyres touch."""
+        c = self.c
+        L = 34
+        b = x - L
+        for dy in (-12, -7):  # speed lines
+            c.create_line(b - 9, y + dy, b - 3, y + dy, fill=mix(body, BG, 0.55), width=1)
+        c.create_polygon(b, y - 4, b, y - 9, b + 2, y - 11, b + 9, y - 11, b + 12, y - 17, b + 23, y - 17,
+                         b + 28, y - 11, b + L - 2, y - 10, b + L, y - 8, b + L, y - 4,
+                         fill=body, outline=body, joinstyle="round")
+        c.create_polygon(b + 12.5, y - 11.5, b + 14, y - 15.5, b + 17.5, y - 15.5, b + 17.5, y - 11.5,
+                         fill=GLASS, outline="")
+        c.create_polygon(b + 19, y - 11.5, b + 19, y - 15.5, b + 22.5, y - 15.5, b + 26, y - 11.5,
+                         fill=GLASS, outline="")
+        c.create_rectangle(b + L - 2, y - 9, b + L, y - 7, fill="#fff6c8", outline="")   # headlight
+        c.create_rectangle(b, y - 9, b + 1.5, y - 7, fill=BAD, outline="")              # tail light
+        for wx in (b + 8, b + L - 8):
+            c.create_oval(wx - 4, y - 8, wx + 4, y, fill=TYRE, outline=TYRE)
+            c.create_oval(wx - 1.6, y - 5.6, wx + 1.6, y - 2.4, fill=DIM, outline="")
+
+    def flag(self, x, y_top, y_ground):
+        """Chequered finish flag; the pole stands at x."""
+        c = self.c
+        c.create_line(x, y_top, x, y_ground, fill=DIM, width=2)
+        s = 3
+        for row in range(3):
+            for col in range(4):
+                f = TEXT if (row + col) % 2 == 0 else "#000000"
+                c.create_rectangle(x - 1 - (col + 1) * s, y_top + row * s, x - 1 - col * s, y_top + (row + 1) * s,
+                                   fill=f, outline=f)
+
+    def road(self, x0, x1, y0, y1, pct, proj_pct, col):
+        """Car theme for the progress bar: the car drives towards the finish flag (the limit)."""
+        c = self.c
+        end = x1 - 6                      # leave room for the flag
+        self.pill(x0, y0, end, y1, ROAD)
+        span = end - x0
+        mid = (y0 + y1) / 2
+        if proj_pct and proj_pct > pct:  # faded stretch: where the car is projected to be at month end
+            self.pill(x0, y0, x0 + max(10, span * proj_pct / 100), y1, mix(col, ROAD, 0.7))
+        driven = x0 + max(10, span * min(pct, 100) / 100)
+        self.pill(x0, y0, driven, y1, mix(col, ROAD, 0.4))
+        c.create_line(driven + 4, mid, end - 4, mid, fill=LANE, dash=(4, 4))
+        self.flag(x1, y0 - 14, y1)
+        front = min(max(driven, x0 + 34), end)
+        self.car(front, y0 + 5, col)
 
     def spend_tick(self):
         cache = claude_spend.read_cache() or {}
@@ -328,12 +391,14 @@ class Overlay:
             c.create_text(W - PAD, 70, text=f"{pct:.1f}%", anchor="e", fill=col, font=self.f_mid)
             x0, x1, y0, y1 = PAD, W - PAD, 98, 108
             pc = claude_pace.pace(sp["used"], sp["limit"])
-            self.pill(x0, y0, x1, y1, TRACK)
-            if pc["proj"] and not stale:  # faded extension: where spend is projected to end the month
-                proj_pct = min(pc["proj"] / sp["limit"] * 100, 100)
-                if proj_pct > pct:
+            proj_pct = min(pc["proj"] / sp["limit"] * 100, 100) if pc["proj"] and not stale else None
+            if self.theme == "car":
+                self.road(x0, x1, y0 + 2, y1 + 2, pct, proj_pct, col)
+            else:
+                self.pill(x0, y0, x1, y1, TRACK)
+                if proj_pct and proj_pct > pct:  # faded extension: where spend is projected to end the month
                     self.pill(x0, y0, x0 + max(10, (x1 - x0) * proj_pct / 100), y1, mix(col, TRACK, 0.62))
-            self.pill(x0, y0, x0 + max(10, (x1 - x0) * min(pct, 100) / 100), y1, col)
+                self.pill(x0, y0, x0 + max(10, (x1 - x0) * min(pct, 100) / 100), y1, col)
             word = {"under": "Under pace", "at": "On pace", "over": "Over pace"}.get(pc["verdict"])
             if word:
                 if pc["hit"]:
@@ -347,7 +412,7 @@ class Overlay:
                 c.create_text(PAD, 126, text=f"${left:,.0f} left", anchor="w", fill=DIM, font=self.f_sm)
                 c.create_text(W - PAD, 126, text="too early in the month for a pace", anchor="e", fill=FAINT, font=self.f_sm)
             self.tip_text = self.make_tip(sp, pc)
-            c.addtag_overlapping("tip", PAD - 4, 92, W - PAD + 4, 138)
+            c.addtag_overlapping("tip", PAD - 4, 86, W - PAD + 4, 138)
         else:
             self.tip_text = ""
             c.create_text(PAD, 70, text="--", anchor="w", fill=FAINT, font=self.f_big)

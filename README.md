@@ -20,7 +20,9 @@ Claude will explain what the tool does, ask for your OK, then install it and che
 
 **Status line in Claude Code:** `Sonnet 5.5 | ctx 71k (7%) | cache 96% | month $78/$800 (10%) | under pace ~$144 | $0.52`
 
-Drag the card to move it, right-click to close it. It remembers its position and whether it is expanded.
+**Car theme:** middle-click the card (or Shift+double-click) to swap the progress bar for a road. A little car in your pace color drives towards a finish flag at your limit, and the faded stretch of road shows where it is projected to be at month end. Do it again to go back to the plain bar.
+
+Drag the card to move it, right-click to close it. It remembers its position, whether it is expanded, and which theme you picked.
 
 ## Requirements
 
