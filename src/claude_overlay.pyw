@@ -170,6 +170,86 @@ def cost_totals(today):
     return day, week
 
 
+class PopupMenu:
+    """A dark menu drawn in the card's own style (tk.Menu falls back to the old grey Win32 look).
+
+    items: ("head", label), ("radio", label, checked, callback), ("cmd", label, callback) or ("sep",).
+    Closes on a click elsewhere, Escape, or after an item is picked.
+    """
+    ROW, HEAD, SEP, PADX, PADY = 28, 26, 11, 12, 6
+    BG = "#1d2026"
+
+    def __init__(self, owner, items, x, y, right=False):
+        self.owner = owner
+        f_item, f_head = owner.f_sm, owner.f_cap
+        t = self.top = tk.Toplevel(owner.root)
+        t.overrideredirect(True)
+        t.attributes("-topmost", True)
+        t.configure(bg=BORDER)
+        width = max([f_item.measure(i[1]) for i in items if i[0] in ("radio", "cmd")] + [120]) + 2 * self.PADX + 26
+        height = 2 * self.PADY + sum(self.ROW if i[0] in ("radio", "cmd") else self.HEAD if i[0] == "head" else self.SEP
+                                     for i in items)
+        c = self.c = tk.Canvas(t, width=width, height=height, bg=self.BG, highlightthickness=0, bd=0)
+        c.pack(padx=1, pady=1)
+        hover = mix(self.BG, ACCENT, 0.16)
+        y_ = self.PADY
+        for n, item in enumerate(items):
+            kind = item[0]
+            if kind == "sep":
+                c.create_line(self.PADX, y_ + self.SEP // 2, width - self.PADX, y_ + self.SEP // 2, fill=BORDER)
+                y_ += self.SEP
+            elif kind == "head":
+                c.create_text(self.PADX, y_ + self.HEAD / 2 + 2, text=item[1].upper(), anchor="w", fill=FAINT, font=f_head)
+                y_ += self.HEAD
+            else:
+                tag = f"row{n}"
+                c.create_rectangle(4, y_ + 1, width - 4, y_ + self.ROW - 1, fill=self.BG, outline="", tags=(tag, f"{tag}bg"))
+                if kind == "radio" and item[2]:
+                    c.create_text(self.PADX + 6, y_ + self.ROW / 2, text="\u2713", anchor="center", fill=ACCENT,
+                                  font=f_item, tags=tag)
+                c.create_text(self.PADX + 22, y_ + self.ROW / 2, text=item[1], anchor="w", fill=TEXT, font=f_item, tags=tag)
+                cb = item[3] if kind == "radio" else item[2]
+                c.tag_bind(tag, "<Enter>", lambda e, g=tag: c.itemconfig(f"{g}bg", fill=hover))
+                c.tag_bind(tag, "<Leave>", lambda e, g=tag: c.itemconfig(f"{g}bg", fill=self.BG))
+                c.tag_bind(tag, "<ButtonRelease-1>", lambda e, f=cb: self.pick(f))
+                y_ += self.ROW
+        sw, sh = t.winfo_screenwidth(), t.winfo_screenheight()
+        if right:  # x is where the menu's right edge should go
+            x -= width + 2
+        x = min(max(0, x), sw - width - 10)
+        y = y - height - 2 if y + height + 40 > sh else y
+        t.geometry(f"+{x}+{max(0, y)}")
+        t.bind("<Escape>", lambda e: self.close())
+        t.bind("<FocusOut>", lambda e: t.after(50, self._check_focus))
+        t.update_idletasks()
+        try:  # rounded corners on Windows 11
+            hwnd = ctypes.windll.user32.GetParent(t.winfo_id()) or t.winfo_id()
+            pref = ctypes.c_int(3)  # DWMWCP_ROUNDSMALL
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), 4)
+        except Exception:
+            pass
+        t.focus_force()
+
+    def _check_focus(self):
+        try:
+            if self.top.focus_get() is None:
+                self.close()
+        except (KeyError, tk.TclError):
+            self.close()
+
+    def pick(self, callback):
+        self.close()
+        callback()
+
+    def close(self):
+        if self.owner.popup is self:
+            self.owner.popup = None
+        try:
+            self.top.destroy()
+        except tk.TclError:
+            pass
+
+
 class Overlay:
     H_FULL, H_COMPACT = 318, 140
 
@@ -214,8 +294,7 @@ class Overlay:
         self.c.bind("<Button-3>", lambda e: self.show_menu(e.x_root, e.y_root))
         self.c.tag_bind("menu_btn", "<Enter>", lambda e: self.c.itemconfig("menu_dots", fill=TEXT))
         self.c.tag_bind("menu_btn", "<Leave>", lambda e: self.c.itemconfig("menu_dots", fill=DIM))
-        self.v_bar = tk.StringVar(r, self.bar_style)
-        self.v_theme = tk.StringVar(r, self.theme_setting)
+        self.popup = None
         self._on_menu = False
         r.update_idletasks()
         self.round_corners()
@@ -311,36 +390,33 @@ class Overlay:
         self.save_state()
         self.refresh_now()
 
-    def show_menu(self, x, y):
+    def show_menu(self, x, y, right=False):
         """The card's menu: bar style, colors, expand and close. Opened by right-click or the corner button."""
         self.tip_hide()
-        self.v_bar.set(self.bar_style)
-        self.v_theme.set(self.theme_setting)
-        m = tk.Menu(self.root, tearoff=0)
-        m.add_command(label="Progress bar", state="disabled")
-        m.add_radiobutton(label="Plain bar", variable=self.v_bar, value="bar", command=lambda: self.set_bar_style("bar"))
-        m.add_radiobutton(label="Car", variable=self.v_bar, value="car", command=lambda: self.set_bar_style("car"))
-        m.add_separator()
-        m.add_command(label="Colors", state="disabled")
-        m.add_radiobutton(label="Automatic (Christmas in December)", variable=self.v_theme, value="auto",
-                          command=lambda: self.set_colors("auto"))
-        m.add_radiobutton(label="Plain", variable=self.v_theme, value="plain", command=lambda: self.set_colors("plain"))
-        m.add_radiobutton(label="Christmas", variable=self.v_theme, value="christmas",
-                          command=lambda: self.set_colors("christmas"))
-        m.add_separator()
-        m.add_command(label="Collapse" if self.expanded else "Expand", command=self.toggle)
-        m.add_command(label="Close", command=self.root.destroy)
-        try:
-            m.tk_popup(x, y)
-        finally:
-            m.grab_release()
+        if self.popup:
+            self.popup.close()
+        bar, theme = self.bar_style, self.theme_setting
+        items = [
+            ("head", "Progress bar"),
+            ("radio", "Plain bar", bar == "bar", lambda: self.set_bar_style("bar")),
+            ("radio", "Car", bar == "car", lambda: self.set_bar_style("car")),
+            ("sep",),
+            ("head", "Colors"),
+            ("radio", "Automatic (Christmas in December)", theme == "auto", lambda: self.set_colors("auto")),
+            ("radio", "Plain", theme == "plain", lambda: self.set_colors("plain")),
+            ("radio", "Christmas", theme == "christmas", lambda: self.set_colors("christmas")),
+            ("sep",),
+            ("cmd", "Collapse" if self.expanded else "Expand", self.toggle),
+            ("cmd", "Close", self.root.destroy),
+        ]
+        self.popup = PopupMenu(self, items, x, y, right)
 
     def press(self, e):
         self.tip_hide()
         self._on_menu = "menu_btn" in self.c.gettags("current")
         if self._on_menu:  # the corner button opens the menu under itself instead of starting a drag
             x0, y0, x1, y1 = self.c.bbox("menu_btn")
-            self.show_menu(self.root.winfo_rootx() + x1 - 150, self.root.winfo_rooty() + y1 + 4)
+            self.show_menu(self.root.winfo_rootx() + x1, self.root.winfo_rooty() + y1 + 4, right=True)
             return "break"
         self.drag_start(e)
 
