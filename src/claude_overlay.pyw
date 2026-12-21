@@ -2,8 +2,10 @@
 
 Top: monthly account spend (same figure as /usage). Below: tokens from this machine's
 Claude Code transcripts. Drag to move. Right-click (or the button in the top-right corner) opens a
-menu for the bar style, the colors and closing the card. Middle-click (or Shift+double-click) switches
-between the plain bar and the car theme. Position, size, bar style and colors are remembered.
+menu for the bar style, the colors, the size and closing the card. Drag the grip in the bottom-right
+corner to resize: the smaller the card, the less it shows (smallest is just "$121 / $800"). Middle-click
+(or Shift+double-click) switches between the plain bar and the car theme. Position, size, bar style and
+colors are remembered.
 """
 import ctypes
 import glob
@@ -29,11 +31,15 @@ ROOT = os.path.join(CLAUDE_DIR, "projects")
 CONF = os.path.join(DATA, "overlay_pos.json")
 COSTS = os.path.join(DATA, "session_costs.json")
 REFRESH_MS = 30_000
+RESIZE_MS = 16         # how often a grip drag resizes the window
 SPEND_EVERY = 300      # seconds between endpoint calls
 SPEND_BACKOFF = 900    # after a 429
 LOCK_PORT = 47653
 
-W, PAD = 304, 18
+W, PAD = 304, 18          # default width
+MIN_W, MIN_H = 170, 44
+MAX_W, MAX_H = 700, 520
+SIZES = {"mini": (170, 44), "compact": (304, 140), "full": (304, 318)}
 BG, BORDER, TRACK = "#14161a", "#2a2d34", "#262930"
 TEXT, DIM, FAINT = "#f1f3f7", "#8a8f9a", "#5b606b"
 ACCENT, BAR_IDLE = "#8ab4ff", "#303a52"
@@ -282,6 +288,7 @@ class PopupMenu:
 
 class Overlay:
     H_FULL, H_COMPACT = 318, 140
+    GRIP = 16
 
     def __init__(self):
         self.usage = Usage()
@@ -291,6 +298,8 @@ class Overlay:
         r.attributes("-topmost", True)
         r.attributes("-alpha", 0.96)
         self.expanded = False
+        self.w, self.h = W, self.H_COMPACT
+        self.sp = {}
         self.home_y = None  # compact y to return to after an expand pushed the card up
         self.bar_style = "bar"
         self.theme_setting = "auto"
@@ -300,9 +309,13 @@ class Overlay:
         r.configure(bg=BG)
         self.flakes = []
         self.frame = 0
-        self.c = tk.Canvas(r, width=W, height=self.H_FULL if self.expanded else self.H_COMPACT, bg=BG, highlightthickness=1,
+        self.c = tk.Canvas(r, width=self.w, height=self.h, bg=BG, highlightthickness=1,
                            highlightbackground=BORDER, bd=0)
-        self.c.pack()
+        self.c.pack(fill="both", expand=True)
+        self._resize_job = None
+        self._want = None
+        self._resizing = None
+        self.c.bind("<Configure>", self.on_configure)
         self.f_big = tkfont.Font(family=SEMI, size=28)
         self.f_mid = tkfont.Font(family=SEMI, size=14)
         self.f_val = tkfont.Font(family=SEMI, size=13)
@@ -322,6 +335,8 @@ class Overlay:
         self.c.bind("<B1-Motion>", self.drag_move)
         self.c.bind("<ButtonRelease-1>", self.drag_end)
         self.c.bind("<Button-3>", lambda e: self.show_menu(e.x_root, e.y_root))
+        self.c.tag_bind("grip", "<Enter>", lambda e: (self.tip_hide(), self.c.config(cursor="size_nw_se")))
+        self.c.tag_bind("grip", "<Leave>", lambda e: self.c.config(cursor=""))
         self.c.tag_bind("menu_btn", "<Enter>", lambda e: self.c.itemconfig("menu_dots", fill=TEXT))
         self.c.tag_bind("menu_btn", "<Leave>", lambda e: self.c.itemconfig("menu_dots", fill=DIM))
         self.popup = None
@@ -374,6 +389,10 @@ class Overlay:
             with open(CONF) as f:
                 p = json.load(f)
             self.expanded = bool(p.get("expanded", False))
+            self.h = self.H_FULL if self.expanded else self.H_COMPACT
+            self.w = min(max(int(p.get("w", W)), MIN_W), MAX_W)
+            self.h = min(max(int(p.get("h", self.h)), MIN_H), MAX_H)
+            self.expanded = self.h >= self.H_FULL - 40
             self.theme_setting = str(p.get("theme", "auto"))
             home_y = p.get("home_y")
             self.home_y = int(home_y) if home_y is not None and self.expanded else None
@@ -386,26 +405,72 @@ class Overlay:
         try:
             with open(CONF, "w") as f:
                 json.dump({"x": self.root.winfo_x(), "y": self.root.winfo_y(), "expanded": self.expanded,
+                           "w": self.w, "h": self.h,
                            "theme": self.theme_setting, "bar": self.bar_style, "home_y": self.home_y}, f)
         except OSError:
             pass
 
-    def toggle(self, e=None):
-        self.expanded = not self.expanded
-        h = self.H_FULL if self.expanded else self.H_COMPACT
-        self.c.config(height=h)
+    def tier(self):
+        """How much to show: 0 just the amount, 1 amount and bar, 2 the compact card, 3 adds this machine, 4 adds the 7 days."""
+        w, h = self.w, self.h
+        if h < 76:
+            return 0
+        if h < 130:
+            return 1
+        if h < 230 or w < 260:
+            return 2
+        return 3 if h < 300 else 4
+
+    def resize_to(self, w, h):
+        w, h = min(max(w, MIN_W), MAX_W), min(max(h, MIN_H), MAX_H)
+        if (w, h) == (self.w, self.h):
+            return
+        self.w, self.h = w, h
+        self.flakes = []
+        self.root.geometry(f"{w}x{h}")
+        self.redraw()  # draw straight away; the Configure event will see the size already matches
+
+    def set_size(self, name):
+        w, h = SIZES[name]
+        old_h = self.h
+        self.tip_hide()
+        self.resize_to(w if name != "full" else max(self.w, w), h)
         self.root.update_idletasks()
         x, y = self.root.winfo_x(), self.root.winfo_y()
-        if self.expanded:
-            screen_h = self.root.winfo_screenheight()
-            if y + h + 8 > screen_h:  # keep the card on screen when growing near the bottom
+        screen_h = self.root.winfo_screenheight()
+        if h > old_h and y + h + 8 > screen_h:  # keep the card on screen when growing near the bottom
+            if self.home_y is None:
                 self.home_y = y
-                self.root.geometry(f"+{x}+{max(0, screen_h - h - 48)}")
-        elif self.home_y is not None:  # go back to where the compact card was
+            self.root.geometry(f"+{x}+{max(0, screen_h - h - 48)}")
+        elif h < old_h and self.home_y is not None:  # go back to where the card was
             self.root.geometry(f"+{x}+{self.home_y}")
             self.home_y = None
+        self.expanded = self.h >= self.H_FULL - 40
         self.save_state()
-        self.refresh_now()
+
+    def toggle(self, e=None):
+        self.set_size("compact" if self.h >= self.H_FULL - 40 else "full")
+
+    def on_configure(self, e):
+        """Only reacts to size changes that did not come from resize_to."""
+        if (e.width, e.height) == (self.w, self.h):
+            return
+        self.w, self.h = e.width, e.height
+        self.flakes = []
+        self.redraw()
+
+    def apply_resize(self):
+        """Runs at most every RESIZE_MS while the grip is dragged, so the window keeps up with the mouse."""
+        self._resize_job = None
+        if self._want:
+            self.resize_to(*self._want)
+
+    def redraw(self):
+        try:
+            self.draw(self.sp)
+            self.decorate()
+        except Exception:
+            pass
 
     def next_theme(self, e=None):
         self.set_bar_style(BAR_STYLES[(BAR_STYLES.index(self.bar_style) + 1) % len(BAR_STYLES)])
@@ -437,14 +502,23 @@ class Overlay:
             ("radio", "Plain", theme == "plain", lambda: self.set_colors("plain")),
             ("radio", "Christmas", theme == "christmas", lambda: self.set_colors("christmas")),
             ("sep",),
-            ("cmd", "Collapse" if self.expanded else "Expand", self.toggle),
+            ("head", "Size (or drag the bottom-right corner)"),
+            ("cmd", "Minimal: amount only", lambda: self.set_size("mini")),
+            ("cmd", "Compact", lambda: self.set_size("compact")),
+            ("cmd", "Full: with this machine", lambda: self.set_size("full")),
+            ("sep",),
             ("cmd", "Close", self.root.destroy),
         ]
         self.popup = PopupMenu(self, items, x, y, right)
 
     def press(self, e):
         self.tip_hide()
-        self._on_menu = "menu_btn" in self.c.gettags("current")
+        tags = self.c.gettags("current")
+        self._on_menu = "menu_btn" in tags
+        if "grip" in tags or (e.x > self.w - self.GRIP and e.y > self.h - self.GRIP):
+            self._resizing = (e.x_root, e.y_root, self.w, self.h)
+            return "break"
+        self._resizing = None
         if self._on_menu:  # the corner button opens the menu under itself instead of starting a drag
             if self.popup or time.monotonic() - self.menu_closed_at < 0.3:  # menu was open: this click closes it
                 if self.popup:
@@ -468,7 +542,7 @@ class Overlay:
             x, y = int(p["x"]), int(p["y"])
         except (OSError, ValueError, KeyError):
             pass
-        self.root.geometry(f"+{x}+{y}")
+        self.root.geometry(f"{self.w}x{self.h}+{x}+{y}")
 
     def drag_start(self, e):
         self._dx, self._dy = e.x_root - self.root.winfo_x(), e.y_root - self.root.winfo_y()
@@ -476,6 +550,12 @@ class Overlay:
         self._dragged = False
 
     def drag_move(self, e):
+        if self._resizing:
+            x0, y0, w0, h0 = self._resizing
+            self._want = (w0 + e.x_root - x0, h0 + e.y_root - y0)
+            if not self._resize_job:
+                self._resize_job = self.root.after(RESIZE_MS, self.apply_resize)
+            return
         if self._on_menu:
             return
         if abs(e.x_root - self._press[0]) + abs(e.y_root - self._press[1]) > 3:
@@ -483,6 +563,17 @@ class Overlay:
         self.root.geometry(f"+{e.x_root - self._dx}+{e.y_root - self._dy}")
 
     def drag_end(self, e):
+        if self._resizing:
+            x0, y0, w0, h0 = self._resizing
+            if self._resize_job:
+                self.root.after_cancel(self._resize_job)
+                self._resize_job = None
+            self.resize_to(w0 + e.x_root - x0, h0 + e.y_root - y0)  # land exactly where the mouse let go
+            self._resizing = self._want = None
+            self.home_y = None
+            self.expanded = self.h >= self.H_FULL - 40
+            self.save_state()
+            return
         if self._on_menu:
             self._on_menu = False
             return
@@ -547,6 +638,15 @@ class Overlay:
         front = min(max(driven, x0 + 34), end)
         self.car(front, y0 + 5, col)
 
+    def bar(self, x0, x1, y0, y1, pct, proj_pct, col):
+        if self.bar_style == "car":
+            self.road(x0, x1, y0 + 2, y1 + 2, pct, proj_pct, col)
+        else:
+            self.pill(x0, y0, x1, y1, TRACK)
+            if proj_pct and proj_pct > pct:  # faded extension: where spend is projected to end the month
+                self.pill(x0, y0, x0 + max(10, (x1 - x0) * proj_pct / 100), y1, mix(col, TRACK, 0.62))
+            self.pill(x0, y0, x0 + max(10, (x1 - x0) * min(pct, 100) / 100), y1, col)
+
     def spend_tick(self):
         cache = claude_spend.read_cache() or {}
         wait = SPEND_BACKOFF if cache.get("status") == "rate limited" else SPEND_EVERY
@@ -573,62 +673,96 @@ class Overlay:
         c = self.c
         c.delete("all")
         now = time.time()
-        # header
+        W, H, tier = self.w, self.h, self.tier()
         stale = ("used" in sp) and (sp.get("status") != "ok" or now - sp.get("ts", 0) > 1200)
         dot = FAINT if "used" not in sp else (WARN if stale else OK)
-        c.create_oval(PAD, 21, PAD + 8, 29, fill=dot, outline=dot)
-        c.create_text(PAD + 16, 25, text="CLAUDE USAGE", anchor="w", fill=ACCENT, font=self.f_cap)
-        if "used" in sp:
-            hint = ago(now - sp.get("ts", now)) if not stale else f"{sp.get('status')}, {ago(now - sp.get('ts', now))}"
-        else:
-            hint = sp.get("status", "loading")
-        c.create_text(W - PAD - 18, 25, text=hint, anchor="e", fill=FAINT, font=self.f_cap)
         # menu button: a wider invisible box behind the dots makes it easy to hit
-        c.create_rectangle(W - PAD - 12, 15, W - PAD + 6, 35, fill=BG, outline="", tags="menu_btn")
-        c.create_text(W - PAD - 3, 23, text="\u22ef", anchor="center", fill=DIM, font=self.f_mid, tags=("menu_btn", "menu_dots"))
+        my = 14 if tier == 0 else 23
+        c.create_rectangle(W - PAD - 12, my - 8, W - PAD + 6, my + 12, fill=BG, outline="", tags="menu_btn")
+        c.create_text(W - PAD - 3, my, text="\u22ef", anchor="center", fill=DIM, font=self.f_mid, tags=("menu_btn", "menu_dots"))
+        self.tip_text = ""
 
-        # spend
         if "used" in sp:
             pct = sp["pct"]
             col = BAD if pct >= sp.get("crit", 90) else WARN if pct >= sp.get("warn", 75) else OK
             if stale:
                 col = DIM
             big = f"${sp['used']:,.0f}"
-            c.create_text(PAD, 66, text=big, anchor="w", fill=TEXT, font=self.f_big)
-            bw = self.f_big.measure(big)
-            c.create_text(PAD + bw + 6, 74, text=f"/ ${sp['limit']:,.0f}", anchor="w", fill=DIM, font=self.f_sm)
-            c.create_text(W - PAD, 70, text=f"{pct:.1f}%", anchor="e", fill=col, font=self.f_mid)
-            x0, x1, y0, y1 = PAD, W - PAD, 98, 108
+            lim = f"/ ${sp['limit']:,.0f}"
             pc = claude_pace.pace(sp["used"], sp["limit"])
             proj_pct = min(pc["proj"] / sp["limit"] * 100, 100) if pc["proj"] and not stale else None
-            if self.bar_style == "car":
-                self.road(x0, x1, y0 + 2, y1 + 2, pct, proj_pct, col)
+        if tier == 0:
+            cy = H / 2 + 2
+            c.create_oval(PAD - 6, cy - 4, PAD + 2, cy + 4, fill=dot, outline=dot)
+            if "used" in sp:
+                c.create_text(PAD + 10, cy, text=big, anchor="w", fill=TEXT, font=self.f_mid)
+                c.create_text(PAD + 16 + self.f_mid.measure(big), cy + 1, text=lim, anchor="w", fill=DIM, font=self.f_sm)
+                self.tip_text = self.make_tip(sp, pc)
+                c.addtag_overlapping("tip", PAD - 8, cy - 14, W - PAD - 14, cy + 14)
             else:
-                self.pill(x0, y0, x1, y1, TRACK)
-                if proj_pct and proj_pct > pct:  # faded extension: where spend is projected to end the month
-                    self.pill(x0, y0, x0 + max(10, (x1 - x0) * proj_pct / 100), y1, mix(col, TRACK, 0.62))
-                self.pill(x0, y0, x0 + max(10, (x1 - x0) * min(pct, 100) / 100), y1, col)
-            word = {"under": "Under pace", "at": "On pace", "over": "Over pace"}.get(pc["verdict"])
-            if word:
-                if pc["hit"]:
-                    detail = f"limit hit ~{pc['hit']:%b} {pc['hit'].day}"
-                else:
-                    detail = f"on track for ${pc['proj']:,.0f} of ${sp['limit']:,.0f}"
-                c.create_text(PAD, 126, text=word, anchor="w", fill=DIM if stale else col_for(pc["verdict"]), font=self.f_semi_sm)
-                c.create_text(W - PAD, 126, text=detail, anchor="e", fill=DIM, font=self.f_sm)
+                c.create_text(PAD + 10, cy, text="--", anchor="w", fill=FAINT, font=self.f_mid)
+        elif tier == 1:
+            y0 = max(56, H - 28)
+            ty = y0 / 2 - 2
+            c.create_oval(PAD - 6, 10, PAD + 2, 18, fill=dot, outline=dot)
+            if "used" in sp:
+                c.create_text(PAD, ty, text=big, anchor="w", fill=TEXT, font=self.f_big)
+                bw = self.f_big.measure(big)
+                c.create_text(PAD + bw + 6, ty + 8, text=lim, anchor="w", fill=DIM, font=self.f_sm)
+                if PAD + bw + 6 + self.f_sm.measure(lim) + 50 < W - PAD:
+                    c.create_text(W - PAD, ty + 18, text=f"{pct:.1f}%", anchor="e", fill=col, font=self.f_mid)
+                self.bar(PAD, W - PAD, y0, y0 + 10, pct, proj_pct, col)
+                self.tip_text = self.make_tip(sp, pc)
+                c.addtag_overlapping("tip", PAD - 4, y0 - 4, W - PAD + 4, y0 + 14)
             else:
-                left = max(sp["limit"] - sp["used"], 0)
-                c.create_text(PAD, 126, text=f"${left:,.0f} left", anchor="w", fill=DIM, font=self.f_sm)
-                c.create_text(W - PAD, 126, text="too early in the month for a pace", anchor="e", fill=FAINT, font=self.f_sm)
-            self.tip_text = self.make_tip(sp, pc)
-            c.addtag_overlapping("tip", PAD - 4, 86, W - PAD + 4, 138)
+                c.create_text(PAD, ty, text="--", anchor="w", fill=FAINT, font=self.f_big)
         else:
-            self.tip_text = ""
-            c.create_text(PAD, 70, text="--", anchor="w", fill=FAINT, font=self.f_big)
+            c.create_oval(PAD, 21, PAD + 8, 29, fill=dot, outline=dot)
+            c.create_text(PAD + 16, 25, text="CLAUDE USAGE", anchor="w", fill=ACCENT, font=self.f_cap)
+            if "used" in sp:
+                hint = ago(now - sp.get("ts", now)) if not stale else f"{sp.get('status')}, {ago(now - sp.get('ts', now))}"
+            else:
+                hint = sp.get("status", "loading")
+            if PAD + 16 + self.f_cap.measure("CLAUDE USAGE") + 12 + self.f_cap.measure(hint) < W - PAD - 18:
+                c.create_text(W - PAD - 18, 25, text=hint, anchor="e", fill=FAINT, font=self.f_cap)
+            if "used" in sp:
+                c.create_text(PAD, 66, text=big, anchor="w", fill=TEXT, font=self.f_big)
+                bw = self.f_big.measure(big)
+                c.create_text(PAD + bw + 6, 74, text=lim, anchor="w", fill=DIM, font=self.f_sm)
+                if PAD + bw + 6 + self.f_sm.measure(lim) + 50 < W - PAD:
+                    c.create_text(W - PAD, 70, text=f"{pct:.1f}%", anchor="e", fill=col, font=self.f_mid)
+                self.bar(PAD, W - PAD, 98, 108, pct, proj_pct, col)
+                word = {"under": "Under pace", "at": "On pace", "over": "Over pace"}.get(pc["verdict"])
+                if word:
+                    if pc["hit"]:
+                        detail = f"limit hit ~{pc['hit']:%b} {pc['hit'].day}"
+                    else:
+                        detail = f"on track for ${pc['proj']:,.0f} of ${sp['limit']:,.0f}"
+                    c.create_text(PAD, 126, text=word, anchor="w", fill=DIM if stale else col_for(pc["verdict"]), font=self.f_semi_sm)
+                    left_w = self.f_semi_sm.measure(word)
+                    right_txt = detail
+                else:
+                    left = max(sp["limit"] - sp["used"], 0)
+                    c.create_text(PAD, 126, text=f"${left:,.0f} left", anchor="w", fill=DIM, font=self.f_sm)
+                    left_w = self.f_sm.measure(f"${left:,.0f} left")
+                    right_txt = "too early in the month for a pace"
+                if PAD + left_w + 12 + self.f_sm.measure(right_txt) < W - PAD:
+                    c.create_text(W - PAD, 126, text=right_txt, anchor="e", fill=DIM if word else FAINT, font=self.f_sm)
+                self.tip_text = self.make_tip(sp, pc)
+                c.addtag_overlapping("tip", PAD - 4, 86, W - PAD + 4, 138)
+            else:
+                c.create_text(PAD, 70, text="--", anchor="w", fill=FAINT, font=self.f_big)
+
+        # resize grip in the bottom-right corner
+        g = self.GRIP
+        c.create_rectangle(W - g, H - g, W, H, fill=BG, outline="", tags="grip")
+        for k in range(3):
+            c.create_line(W - 4 - 4 * k, H - 3, W - 3, H - 4 - 4 * k, fill=FAINT, tags="grip")
+        c.tag_raise("grip")
 
         today = datetime.now().astimezone().date()
         u = self.usage
-        if not self.expanded:
+        if tier < 3:
             return
 
         c.create_line(PAD, 144, W - PAD, 144, fill=BORDER)
@@ -650,6 +784,8 @@ class Overlay:
             c.create_text(x, 202, text=val, anchor="w", fill=TEXT, font=self.f_val)
             c.create_text(x, 220, text=sub, anchor="w", fill=FAINT, font=self.f_cap)
 
+        if tier < 4:
+            return
         # 7 day bars
         days = u.per_day(today)
         top = max([v for _, v in days] + [1])
@@ -679,17 +815,18 @@ class Overlay:
         if self.theme != "christmas":
             return
         c = self.c
-        h = int(c["height"])
-        # a string of lights hanging along the top edge
-        n = 13
-        pts, step = [], (W - 24) / (n - 1)
-        for k in range(n):
-            pts += [12 + k * step, 4 if k % 2 == 0 else 7]  # the wire sags between hooks
-        c.create_line(*pts, fill=mix(BORDER, TEXT, 0.15), smooth=True, tags="deco")
-        for k in range(n):
-            x, y = pts[2 * k], pts[2 * k + 1]
-            col = BULBS[k % len(BULBS)]
-            c.create_oval(x - 2.5, y + 1, x + 2.5, y + 7, fill=col, outline="", tags=("deco", "bulb"))
+        W, h = self.w, self.h
+        # a string of lights hanging along the top edge (left out at the smallest size, where it would cover the amount)
+        if self.tier() > 0:
+            n = 13
+            pts, step = [], (W - 24) / (n - 1)
+            for k in range(n):
+                pts += [12 + k * step, 4 if k % 2 == 0 else 7]  # the wire sags between hooks
+            c.create_line(*pts, fill=mix(BORDER, TEXT, 0.15), smooth=True, tags="deco")
+            for k in range(n):
+                x, y = pts[2 * k], pts[2 * k + 1]
+                col = BULBS[k % len(BULBS)]
+                c.create_oval(x - 2.5, y + 1, x + 2.5, y + 7, fill=col, outline="", tags=("deco", "bulb"))
         # snow falls behind everything else
         if not self.flakes:
             self.flakes = [[random.uniform(0, W), random.uniform(0, h), random.choice((1, 1, 1.5, 2)),
@@ -702,7 +839,7 @@ class Overlay:
 
     def animate(self):
         if self.theme == "christmas" and self.flakes:
-            c, h = self.c, int(self.c["height"])
+            c, h, W = self.c, self.h, self.w
             self.frame += 1
             for f in self.flakes:
                 x, y, r, ph = f[:4]
@@ -726,11 +863,12 @@ class Overlay:
                 self.set_theme(want)
             sp = self.spend_tick()
             self.usage.scan()
+            self.sp = sp
             self.draw(sp)
             self.decorate()
         except Exception as ex:  # keep the widget alive
             self.c.delete("all")
-            self.c.create_text(PAD, 30, text=f"error: {ex}", anchor="w", fill=BAD, font=self.f_sm, width=W - 2 * PAD)
+            self.c.create_text(PAD, 30, text=f"error: {ex}", anchor="w", fill=BAD, font=self.f_sm, width=self.w - 2 * PAD)
         self._job = self.root.after(REFRESH_MS, self.refresh)
 
 

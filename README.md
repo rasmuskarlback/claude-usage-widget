@@ -20,11 +20,13 @@ Claude will explain what the tool does, ask for your OK, then install it and che
 
 **Status line in Claude Code:** `Sonnet 5.5 | ctx 71k (7%) | cache 96% | month $78/$800 (10%) | under pace ~$144 | $0.52`
 
-**Menu:** right-click the card, or click the `⋯` button in its top-right corner, to pick the bar style (plain bar or car), the colors (automatic, plain or Christmas), expand or collapse it, or close it.
+**Menu:** right-click the card, or click the `⋯` button in its top-right corner, to pick the bar style (plain bar or car), the colors (automatic, plain or Christmas), pick a size, or close it.
 
 **Car theme:** pick Car in the menu (or middle-click the card, or Shift+double-click) to swap the progress bar for a road. A little car in your pace color drives towards a finish flag at your limit, and the faded stretch of road shows where it is projected to be at month end. Pick Plain bar to go back.
 
-Drag the card to move it. It remembers its position, whether it is expanded, and which bar style and colors you picked.
+**Resizing:** drag the grip in the bottom-right corner (or use Size in the menu). The card shows more as it grows: the smallest size is just the amount (for example `$121 / $800`), then the amount with the bar, then the compact card with the pace line, then this machine's stats, then the 7-day chart. Double-click still toggles compact and full.
+
+Drag the card to move it. It remembers its position, its size, and which bar style and colors you picked.
 
 **Christmas theme:** from December 1 to 26 the card turns pine green with gold accents, a string of twinkling lights along the top and gentle snowfall behind the numbers. The pace colors stay the same. To force it on or off all year, pick Christmas or Plain under Colors in the menu. Automatic is the default. The choice is saved as `"theme"` in `overlay_pos.json` (next to the installed scripts).
 
