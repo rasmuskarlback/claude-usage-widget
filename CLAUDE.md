@@ -44,7 +44,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 
 ### 5. Tell the user what they got
 
-- A dark card appeared near the top-left of the screen. Drag it to move it, double-click to expand it. Right-click it (or click the `⋯` in its top-right corner) for a menu to change the bar style and colors or close it.
+- A dark card appeared near the top-left of the screen. Drag it to move it, double-click to expand it, or drag the grip in its bottom-right corner to resize it (smaller shows less, the smallest is just the amount). Right-click it (or click the `⋯` in its top-right corner) for a menu to change the bar style and colors or close it.
 - The bar fills as spend grows. The faded part shows where the month is projected to end. Hover the bar for a short explanation.
 - The new line at the bottom of Claude Code appears after their next message. Restarting Claude Code makes it show up straight away.
 - It starts by itself at login. To get the latest version later, run `.\update.ps1` from the same folder (or ask Claude to update the widget). To remove everything, run `.\uninstall.ps1`.
