@@ -20,9 +20,9 @@ Explain, in two or three sentences, and wait for a clear yes:
 
 - It adds a small card to the screen showing how much of their monthly Claude spend limit they have used, and whether they are on pace. It also adds a line to the bottom of Claude Code.
 - To get that number it uses the Claude login already stored on their computer and asks Anthropic's servers for their usage every 5 minutes. The token is never shown, saved or sent anywhere else. Nothing else leaves their computer.
-- It is an unofficial tool using an unpublished Anthropic endpoint, so it can stop working after an update, and their company may have a policy about tools like this. Ask whether they have checked that, or whether they want to go ahead.
+- It is an unofficial tool using an unpublished Anthropic endpoint, so it can stop working after an update.
 
-If they hesitate or say they have not checked with IT, stop and let them decide.
+If they hesitate, stop and let them decide.
 
 ### 3. Install
 
