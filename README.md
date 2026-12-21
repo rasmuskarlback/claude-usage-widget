@@ -8,9 +8,9 @@ It was built for Claude Enterprise seats with usage-based billing, where the use
 
 If you use Claude Code, paste this and let it do the work:
 
-> Install the Claude usage widget from this repo: `<repo link>`. Follow the instructions in its CLAUDE.md.
+> Install the Claude usage widget from https://github.com/rasmuskarlback/claude-usage-widget. Follow the instructions in its CLAUDE.md.
 
-Claude will explain what the tool does, ask for your OK, then install it and check that it works. You need access to the repo (a GitHub account that has been invited if it is private).
+Claude will explain what the tool does, ask for your OK, then install it (and Python, if you do not have it) and check that it works.
 
 ## What you get
 
@@ -20,34 +20,34 @@ Claude will explain what the tool does, ask for your OK, then install it and che
 
 **Status line in Claude Code:** `Sonnet 5.5 | ctx 71k (7%) | cache 96% | month $78/$800 (10%) | under pace ~$144 | $0.52`
 
-**Menu:** right-click the card, or click the `⋯` button in its top-right corner, to pick the bar style (plain bar or car), the colors (automatic, plain or Christmas), pick a size, or close it.
+**Menu:** right-click the card, or click the `⋯` button in its top-right corner, to pick the bar style (plain bar or car), the colors (automatic, plain or Christmas), the size, or to close it.
 
 **Car theme:** pick Car in the menu (or middle-click the card, or Shift+double-click) to swap the progress bar for a road. A little car in your pace color drives towards a finish flag at your limit, and the faded stretch of road shows where it is projected to be at month end. Pick Plain bar to go back.
 
 **Resizing:** drag the grip in the bottom-right corner (or use Size in the menu). The card shows more as it grows: the smallest size is just the amount (for example `$121 / $800`), then the amount with the bar, then the compact card with the pace line, then this machine's stats, then the 7-day chart. Double-click still toggles compact and full.
 
-Drag the card to move it. It remembers its position, its size, and which bar style and colors you picked.
-
 **Christmas theme:** from December 1 to 26 the card turns pine green with gold accents, a string of twinkling lights along the top and gentle snowfall behind the numbers. The pace colors stay the same. To force it on or off all year, pick Christmas or Plain under Colors in the menu. Automatic is the default. The choice is saved as `"theme"` in `overlay_pos.json` (next to the installed scripts).
+
+Drag the card to move it. It remembers its position, its size, and which bar style and colors you picked.
 
 ## Requirements
 
 - Windows 10 or 11
-- Python 3.9 or newer with `python` and `pythonw` on PATH, including tkinter (the default python.org installer has it)
+- Python 3.9 or newer with `python` and `pythonw` on PATH, including tkinter (the default python.org installer has it). If you do not have Python, run the installer with `-InstallPython` and it installs it with winget.
 - Claude Code, signed in with your claude.ai account (the widget reads the login Claude Code already stored)
 - An account that has a monthly spend limit. Without one the widget shows "no monthly spend limit" and the token stats still work.
 
 ## Install
 
 ```powershell
-git clone <this repo>
+git clone https://github.com/rasmuskarlback/claude-usage-widget
 cd claude-usage-widget
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 The installer copies the scripts to `~\.claude\usage-widget`, adds a `statusLine` entry to Claude Code's `settings.json` (it backs the file up first and leaves an existing status line alone unless you pass `-Force`), creates a "start at login" shortcut, makes one test request to check your account returns spend data, and starts the overlay.
 
-Options: `-SkipSettings`, `-SkipStartup`, `-NoLaunch`, `-Force`, `-InstallDir <path>`.
+Options: `-InstallPython`, `-SkipSettings`, `-SkipStartup`, `-NoLaunch`, `-Force`, `-InstallDir <path>`.
 
 To update to the latest version, run this from the same folder you installed from:
 
@@ -59,17 +59,15 @@ It runs `git pull` on `main`, shows what changed, copies the new scripts in and 
 
 To remove everything: `powershell -ExecutionPolicy Bypass -File .\uninstall.ps1`
 
-## Read this before you install or share it
+## How it gets the number
 
-**The spend number comes from an undocumented endpoint.** The widget reads the OAuth access token Claude Code keeps in `~\.claude\.credentials.json` and calls `https://api.anthropic.com/api/oauth/usage` with it, once every 5 minutes (15 minutes after a rate-limit response). That is the same data `/usage` shows, but Anthropic has not published or promised this endpoint. An update can change or remove it, and the widget would then show a stale or error state.
-
-**Check your company's rules first.** Anthropic's terms restrict third-party developers from collecting or intermediating claude.ai credentials. A personal tool that reads your own token on your own machine is not what that clause targets, but it is not explicitly allowed either, and your organization may have its own security policy. If you are in a company, get IT or security sign-off before rolling this out.
+The widget reads the login token Claude Code keeps in `~\.claude\.credentials.json` and calls `https://api.anthropic.com/api/oauth/usage` with it, once every 5 minutes (15 minutes after a rate-limit response). That is the same data `/usage` shows. Anthropic has not published this endpoint, so an update can change or remove it, and the card would then show an old value or an error until the widget is fixed.
 
 What the widget does and does not do with your token:
 
 - It reads the token from the local credentials file and sends it only to `api.anthropic.com`.
 - It never prints, copies, logs or stores the token, and it never refreshes it. Claude Code refreshes the token itself. If the token has expired, the card shows `token expired` until you use Claude Code again.
-- Nothing else leaves your machine. There is no telemetry and no other network call.
+- Nothing else leaves your machine. There is no telemetry and no other network call. (`update.ps1` talks to GitHub, but only when you run it.)
 - It stores only spend numbers (used, limit, percent, timestamps) in `spend_cache.json` next to the scripts.
 
 Anyone who can read your credentials file already has full access to your Claude account. This widget does not change that, but it is a reason to keep the install under your own user account.
@@ -88,6 +86,7 @@ Anyone who can read your credentials file already has full access to your Claude
 |---|---|
 | `token expired` | Use Claude Code once; it refreshes the login. |
 | `no credentials` | Claude Code is not signed in on this machine, or you use a custom `CLAUDE_CONFIG_DIR` that the overlay cannot see. |
+| `offline` | The request did not get through, for example no network. The card keeps the last value and tries again in 5 minutes. |
 | `rate limited` | The endpoint throttled the widget. It backs off to 15 minutes and keeps the last value. |
 | `no monthly spend limit` | Your account has no spend limit to track. |
 | `http 401` / `http 403` | The login lacks access to this endpoint, for example an API-key-only setup. |
@@ -108,4 +107,4 @@ Changes are welcome and are designed to be made with Claude. See [CONTRIBUTING.m
 - `tests/`: unit tests (`python -m unittest discover tests`)
 - `CLAUDE.md`: instructions Claude follows when installing or changing this repo
 
-Not affiliated with or endorsed by Anthropic. macOS and Linux are untested (Claude Code stores its login in the system keychain on macOS, which this version does not read).
+Not affiliated with or endorsed by Anthropic. Windows only for now: on macOS Claude Code stores its login in the system keychain, which this version does not read, and Linux is untested.
