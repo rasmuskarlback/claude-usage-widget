@@ -47,7 +47,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 - A dark card appeared near the top-left of the screen. Drag it to move it, double-click to expand it, or drag the grip in its bottom-right corner to resize it (smaller shows less, the smallest is just the amount). Right-click it (or click the `⋯` in its top-right corner) for a menu to change the bar style and colors or close it.
 - The bar fills as spend grows. The faded part shows where the month is projected to end. Hover the bar for a short explanation.
 - The new line at the bottom of Claude Code appears after their next message. Restarting Claude Code makes it show up straight away.
-- It starts by itself at login. To get the latest version later, run `.\update.ps1` from the same folder (or ask Claude to update the widget). To remove everything, run `.\uninstall.ps1`.
+- It starts by itself at login. If they close it, or it does not start, they can open it from the Start menu: press the Windows key, type "Claude usage widget" and press Enter.
+- To get the latest version later, run `.\update.ps1` from the same folder (or ask Claude to update the widget). To remove everything, run `.\uninstall.ps1`.
 
 ### Updating an existing install
 
@@ -57,7 +58,7 @@ If the user asks to update the widget, find the folder they installed from (the 
 powershell -NoProfile -ExecutionPolicy Bypass -File .\update.ps1
 ```
 
-- It pulls the latest `main` from GitHub, lists what changed, copies the new scripts in and restarts the card. It leaves their status line, login shortcut, card position and colors alone. It ends with the same `OK: ...` check as the installer.
+- It pulls the latest `main` from GitHub, lists what changed, copies the new scripts in and restarts the card. It leaves their status line, login shortcut, card position and colors alone, and makes sure the Start menu shortcut exists. It ends with the same `OK: ...` check as the installer.
 - If it says the folder has local changes or is on another branch, explain that and ask before changing anything in the folder.
 - If it says the folder is not a git clone, they installed from a ZIP. Ask them to download the latest ZIP, unzip it, and run `install.ps1` from the new folder. Pass `-Force` only if they want the status line replaced.
 - If they cannot find the folder, clone the repo again (step 1) and run `install.ps1` from the new clone.

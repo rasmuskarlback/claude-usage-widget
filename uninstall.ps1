@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Removes the Claude usage widget: stops it, removes the login shortcut and the status line, deletes its folder.
+  Removes the Claude usage widget: stops it, removes its shortcuts and the status line, deletes its folder.
 #>
 param([string]$InstallDir)
 $ErrorActionPreference = 'Stop'
@@ -12,10 +12,15 @@ Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" |
     Where-Object { $_.CommandLine -like "*$InstallDir*claude_overlay.pyw*" } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
 
-$lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'Claude usage overlay.lnk'
-if (Test-Path $lnk) {
-    $args0 = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk).Arguments
-    if ($args0 -like "*$InstallDir*") { Remove-Item $lnk; Write-Host 'Removed startup shortcut.' }
+$shortcuts = @(
+    (Join-Path ([Environment]::GetFolderPath('Startup')) 'Claude usage overlay.lnk'),
+    (Join-Path ([Environment]::GetFolderPath('Programs')) 'Claude usage widget.lnk')
+)
+foreach ($lnk in $shortcuts) {
+    if (Test-Path $lnk) {
+        $args0 = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk).Arguments
+        if ($args0 -like "*$InstallDir*") { Remove-Item $lnk; Write-Host "Removed shortcut $lnk" }
+    }
 }
 
 $settingsPath = Join-Path $claudeDir 'settings.json'
