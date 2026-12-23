@@ -507,7 +507,7 @@ class Overlay:
             ("cmd", "Compact", lambda: self.set_size("compact")),
             ("cmd", "Full: with this machine", lambda: self.set_size("full")),
             ("sep",),
-            ("cmd", "Close", self.root.destroy),
+            ("cmd", "Close (reopen from Start menu)", self.root.destroy),
         ]
         self.popup = PopupMenu(self, items, x, y, right)
 

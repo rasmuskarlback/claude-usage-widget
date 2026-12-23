@@ -28,6 +28,8 @@ Claude will explain what the tool does, ask for your OK, then install it (and Py
 
 **Christmas theme:** from December 1 to 26 the card turns pine green with gold accents, a string of twinkling lights along the top and gentle snowfall behind the numbers. The pace colors stay the same. To force it on or off all year, pick Christmas or Plain under Colors in the menu. Automatic is the default. The choice is saved as `"theme"` in `overlay_pos.json` (next to the installed scripts).
 
+**Closing and reopening:** pick Close in the menu to close the card. To open it again, press the Windows key, type `Claude usage widget` and press Enter. This also works if the card did not start at login.
+
 Drag the card to move it. It remembers its position, its size, and which bar style and colors you picked.
 
 ## Requirements
@@ -45,7 +47,7 @@ cd claude-usage-widget
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-The installer copies the scripts to `~\.claude\usage-widget`, adds a `statusLine` entry to Claude Code's `settings.json` (it backs the file up first and leaves an existing status line alone unless you pass `-Force`), creates a "start at login" shortcut, makes one test request to check your account returns spend data, and starts the overlay.
+The installer copies the scripts to `~\.claude\usage-widget`, adds a `statusLine` entry to Claude Code's `settings.json` (it backs the file up first and leaves an existing status line alone unless you pass `-Force`), creates a Start menu shortcut and a "start at login" shortcut, makes one test request to check your account returns spend data, and starts the overlay.
 
 Options: `-InstallPython`, `-SkipSettings`, `-SkipStartup`, `-NoLaunch`, `-Force`, `-InstallDir <path>`.
 
@@ -81,6 +83,8 @@ Anyone who can read your credentials file already has full access to your Claude
 - **Colors:** green below 75% of the limit, yellow from 75%, red from 90% (the thresholds the endpoint reports).
 
 ## Troubleshooting
+
+If there is no card on the screen, open `Claude usage widget` from the Start menu. If it is not listed there, or the card does not start at login, run `install.ps1` again to recreate the shortcuts.
 
 | Card says | Meaning |
 |---|---|

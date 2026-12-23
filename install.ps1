@@ -65,16 +65,22 @@ if (-not $SkipSettings) {
     }
 }
 
-# 4. Start at login
+# 4. Shortcuts: one in the Start menu to open the card by hand, one that starts it at login
 $overlay = Join-Path $InstallDir 'claude_overlay.pyw'
-if (-not $SkipStartup) {
-    $lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'Claude usage overlay.lnk'
-    $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+function New-CardShortcut($Path) {
+    $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($Path)
     $sc.TargetPath = $pythonw.Source
     $sc.Arguments = "`"$overlay`""
     $sc.WorkingDirectory = $InstallDir
     $sc.WindowStyle = 7
+    $sc.Description = 'Shows your monthly Claude spend'
     $sc.Save()
+}
+# Always created, also by update.ps1, so there is a way to reopen a closed card.
+New-CardShortcut (Join-Path ([Environment]::GetFolderPath('Programs')) 'Claude usage widget.lnk')
+Write-Host 'Start menu shortcut created: search for "Claude usage widget" to open the card.'
+if (-not $SkipStartup) {
+    New-CardShortcut (Join-Path ([Environment]::GetFolderPath('Startup')) 'Claude usage overlay.lnk')
     Write-Host 'Startup shortcut created.'
 }
 
@@ -85,5 +91,5 @@ Write-Host 'Checking that your account returns spend data...'
 # 6. Launch
 if (-not $NoLaunch) {
     Start-Process $pythonw.Source -ArgumentList "`"$overlay`""
-    Write-Host 'Overlay started. Double-click it to expand, right-click to close, drag to move.'
+    Write-Host 'Overlay started. Double-click it to expand, right-click for the menu, drag to move.'
 }
